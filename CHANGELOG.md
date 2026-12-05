@@ -4,6 +4,44 @@
 （同梱 OSS イメージの実バージョンは `docker-compose.yml` が単一の真実）。
 既存環境への反映手順は [docs/operations.md「更新（最新コードに追従する）」](docs/operations.md#更新最新コードに追従する) を参照してください。
 
+## 2026-12-05
+
+`genai-web-onpre` の変更も含みます。本リポジトリを更新するときは、web もあわせて更新してください（手順は下）。
+
+### Security
+
+- **nginx を 1.30.7 → 1.30.8 へ**（CVE-2026-132779。[nginx security advisories](https://nginx.org/en/security_advisories.html)）— `ssl_early_data` を有効にしたときに CPU を使い過ぎる不備の修正です（本構成はこの設定を使っていません）。nginx と、ElasticMQ の初期化（elasticmq-init）の両方のイメージです。設定と既定値の変更はありません
+- **Mailpit を v1.33.0 → v1.34.0 へ**（[GO-2026-6859](https://pkg.go.dev/vuln/GO-2026-6859)）— Go 1.27.4 でビルドされた版です。古くから非推奨だった起動の旗が除かれ、起動時の設定の検査が増えましたが、本構成が使う `MP_SMTP_AUTH_*` は引き続き使えます
+- **Text Embeddings Inference（TEI）を cpu-1.9.3 → cpu-1.10.0 へ**（CVE-2026-108857）— 設定した API キーを起動のログに書かなくなりました。tei と tei-reranker の両方のイメージです。同じ本文の埋め込みが 1.9.3 と同じ値になることを確かめたので、法令と RAG の埋め込みを作り直す必要はありません
+- **コード実行のサンドボックス（sandbox）のベースを `python:3.13.18-slim-trixie` にし、版と digest で固定しました** — 2026-10-25 までの CPython のセキュリティ修正を含み、同梱の pip 26.2.2 の certifi は、秘密鍵が漏れて失効した eMudhra の中間 CA を信頼しません（CVE-2026-133949）。これまでは `python:3.13-slim` で、ビルドした日の版になっていました
+- **web（`genai-web-onpre`）**
+  - **react-router を 7.18.2 → 7.18.7 へ**（[GHSA-x8j4-g9rr-8j87](https://github.com/advisories/GHSA-x8j4-g9rr-8j87) ほか同じ日の 5 件）— 細工した URL を開いたタブの中だけに及ぶ不備です。7.18.3 以降、リンク・画面の移動・リダイレクトの URL の検査が厳しくなりました
+  - **DOMPurify を 3.4.17 → 3.5.0 へ**（[GHSA-qm7q-q8h9-jg8q](https://github.com/advisories/GHSA-qm7q-q8h9-jg8q)・[GHSA-hrxw-jjj6-2g2j](https://github.com/advisories/GHSA-hrxw-jjj6-2g2j)）— 図の描画（mermaid）が使う依存です。どちらも `SAFE_FOR_TEMPLATES` を有効にしたときの不備で、本構成は使っていませんが、配布するビルドに入るので上げました
+
+### Fixed
+
+- **`scripts/law-rag-import.sh` の確認（`RESTORE` の入力）を、端末から読むようにしました** — パイプやリダイレクトで渡した入力では続行せず、端末が無いときは中止します
+- **法令 dump を取り込んだ後に api を再起動する手順を、`docs/law-rag-setup.md` に書きました** — api はデータ基準日と法令名の一覧を起動の後に 1 度だけ読むため、再起動しないと前の dump の値が使われ続けます。ingest・差分ビルド・export の後も同じです。取り込みのスクリプトも、最後にこの手順を表示します
+
+### Changed
+
+- **SeaweedFS を 4.54 → 4.55 へ** — 保守の版で、ボリュームとメタデータの形式は変わりません。`scripts/backup.sh`・`scripts/restore.sh` が使うイメージも同じ版にしました
+
+### 更新手順
+
+```bash
+./scripts/backup.sh full   # 前の版へ戻すときのため
+git pull
+git -C ../genai-web-onpre pull
+./scripts/build-web.sh     # web を react-router 7.18.7・DOMPurify 3.5.0 でビルドし直す
+docker compose pull
+docker compose up -d       # nginx・mailpit・seaweedfs・tei などが作り直されます
+```
+
+- sandbox の profile を使っている場合は、`docker compose --profile sandbox build sandbox` でイメージを作り直してから `up -d` してください
+- api は変わりません。ビルドし直す必要はありません
+- `COMPOSE_PROFILES` を `.env` に書かずにコマンドの前に付けて起動している場合は、`pull`・`up` にも同じ値を付けてください
+
 ## 2026-11-28
 
 ### Security

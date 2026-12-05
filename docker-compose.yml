@@ -138,7 +138,7 @@ services:
 
   # オブジェクトストレージ（S3 互換、MinIO 代替）。at-rest 暗号化 ON。
   seaweedfs:
-    image: chrislusf/seaweedfs:4.54@sha256:4b42c212543a0acd4c0e675215ecdcaf62a186ef98def76c7e12701871222d15
+    image: chrislusf/seaweedfs:4.55@sha256:7ca46aeae2f223b37e5d91593c17ab37738eec6df6ab69b48a0487f7643342b9
     # -s3.config で S3 認証を有効化。creds の実体は gen-secrets.sh がテンプレ
     # （seaweedfs/s3.config.template.json）から secrets/s3.config.json として生成し本サービスに mount する
     # （秘密値の git 焼付回避）。本番は creds をローテーションして上書き。
@@ -178,7 +178,7 @@ services:
   # seaweedfs image を流用（追加 image 不要）。バケット名は api の *_BUCKET_NAME と一致させる。
   # 既存環境でも `docker compose up -d` で init が再実行され、足りないバケットだけが足される。
   seaweedfs-init:
-    image: chrislusf/seaweedfs:4.54@sha256:4b42c212543a0acd4c0e675215ecdcaf62a186ef98def76c7e12701871222d15
+    image: chrislusf/seaweedfs:4.55@sha256:7ca46aeae2f223b37e5d91593c17ab37738eec6df6ab69b48a0487f7643342b9
     depends_on:
       seaweedfs:
         condition: service_healthy
@@ -556,7 +556,7 @@ services:
 
   # リバースプロキシ + TLS termination + 静的配信。唯一の外部公開層。
   nginx:
-    image: nginx:1.30.7-alpine3.24@sha256:caf4e1e032a20f9c3c5e28fc7f25ffd768ad8677b4975c54193075997b3a97e3
+    image: nginx:1.30.8-alpine3.24@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3
     environment:
       # 実行時モデルメニュー（on-premise 可変化）。api サービスと同一の .env 値を共有し、
       # entrypoint の envsubst で /config.js を生成＝web セレクタと api 許可リストの単一の真実。
@@ -639,7 +639,7 @@ services:
 
   # 開発用 SMTP（SES 代替）。Keycloak からのメールを受信。本番は外部 SMTP へ切替。
   mailpit:
-    image: axllent/mailpit:v1.33.0@sha256:9b3a463be15354c0f0eba91697d80e3e0d8a5623ef0e627cacc836bc17fd5231
+    image: axllent/mailpit:v1.34.0@sha256:23a2ef85bc50853ab3093645d1d64679afd8887e89da5e48a88940c172591a4e
     environment:
       MP_SMTP_AUTH_ACCEPT_ANY: '1'
       MP_SMTP_AUTH_ALLOW_INSECURE: '1'
@@ -741,7 +741,7 @@ services:
   #      EMBEDDING_MODEL_PATH=/models/ruri-v3-310m-onnx docker compose --profile embedding up -d --force-recreate tei
   #    なお retrieve レイテンシは embedding でなく pg_bigm 全文検索が律速＝量子化効果は ingest 側に出る（実測）。
   tei:
-    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.9.3@sha256:ad950d30878eceb72aaf32024d26fa2b1d04a75304fa0b4776b49aa1941fea07
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.10.0@sha256:f0a4bb206b9d4877746b5b9f638e138fe683eeb9787c14d541a12c993b562d86
     # 機能 ON/OFF（profile 連動）：RAG を独立トグルにするため embedding 専用 profile。
     # 以前は ['llm','embedding']（chat 起動で常駐）だったが、tei＋LLM の同時常駐は低メモリ機で OOM
     # （README システム要件）。chat は ollama のみで軽量化し、
@@ -776,7 +776,7 @@ services:
   # **既定 model-id は int8**。fp32 へ切戻したい場合のみ env で上書き：
   #   RERANKER_MODEL_PATH=/models/ruri-v3-reranker-310m-onnx docker compose --profile rerank up -d --force-recreate tei-reranker
   tei-reranker:
-    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.9.3@sha256:ad950d30878eceb72aaf32024d26fa2b1d04a75304fa0b4776b49aa1941fea07
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.10.0@sha256:f0a4bb206b9d4877746b5b9f638e138fe683eeb9787c14d541a12c993b562d86
     profiles: ['rerank']
     command:
       - '--model-id'
@@ -945,7 +945,7 @@ services:
   # named volume /data は root 所有を継承するため、起動前に 999 へ chown する。
   # 既存スタックの nginx alpine を流用（新規 OSS を増やさない。BSD-2-Clause、LICENSES 計上済）。
   elasticmq-init:
-    image: nginx:1.30.7-alpine3.24@sha256:caf4e1e032a20f9c3c5e28fc7f25ffd768ad8677b4975c54193075997b3a97e3
+    image: nginx:1.30.8-alpine3.24@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3
     profiles: ['queue']
     user: "0:0"
     entrypoint: ['/bin/sh', '-c']

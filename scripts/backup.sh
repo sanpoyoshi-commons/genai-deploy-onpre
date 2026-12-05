@@ -82,7 +82,7 @@ backup_logical_postgres() {
 # SeaweedFS image を tar 用 utility としても流用（追加 OSS ゼロ＝0-14a 整合）。
 # entrypoint は weed のため /bin/sh で上書き。tag＋digest は docker-compose.yml の seaweedfs と
 # 同一に保つ（版を上げるときは compose・backup.sh・restore.sh の 3 か所を同時に直す）。
-readonly SWFS_IMAGE='chrislusf/seaweedfs:4.54@sha256:4b42c212543a0acd4c0e675215ecdcaf62a186ef98def76c7e12701871222d15'
+readonly SWFS_IMAGE='chrislusf/seaweedfs:4.55@sha256:7ca46aeae2f223b37e5d91593c17ab37738eec6df6ab69b48a0487f7643342b9'
 
 resolve_seaweedfs_volume() {
   local vol

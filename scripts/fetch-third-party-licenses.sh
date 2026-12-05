@@ -68,15 +68,15 @@ fetch_first "Keycloak-NOTICE.txt" \
   "https://raw.githubusercontent.com/keycloak/keycloak/26.8.2/NOTICE" \
   "https://raw.githubusercontent.com/keycloak/keycloak/26.8.2/NOTICE.txt"
 
-# --- SeaweedFS 4.54 (Apache-2.0) ---
-# 4.39 → 4.54 で LICENSE はバイト単位で同一（sha256 d789d433…ef613・2026-11-23 に上流のタグで確認）。
-# 上流タグに NOTICE／NOTICE.txt は存在しないため SeaweedFS-NOTICE.txt は回収されない（4.54 も同じ）。
+# --- SeaweedFS 4.55 (Apache-2.0) ---
+# 4.39 → 4.55 で LICENSE はバイト単位で同一（sha256 d789d433…ef613・2026-12-05 に上流のタグで確認）。
+# 上流タグに NOTICE／NOTICE.txt は存在しないため SeaweedFS-NOTICE.txt は回収されない（4.55 も同じ）。
 fetch_first "SeaweedFS_Apache-2.0.txt" \
-  "https://raw.githubusercontent.com/seaweedfs/seaweedfs/4.54/LICENSE" \
+  "https://raw.githubusercontent.com/seaweedfs/seaweedfs/4.55/LICENSE" \
   "https://raw.githubusercontent.com/seaweedfs/seaweedfs/master/LICENSE"
 fetch_first "SeaweedFS-NOTICE.txt" \
-  "https://raw.githubusercontent.com/seaweedfs/seaweedfs/4.54/NOTICE" \
-  "https://raw.githubusercontent.com/seaweedfs/seaweedfs/4.54/NOTICE.txt"
+  "https://raw.githubusercontent.com/seaweedfs/seaweedfs/4.55/NOTICE" \
+  "https://raw.githubusercontent.com/seaweedfs/seaweedfs/4.55/NOTICE.txt"
 
 # --- ElasticMQ v1.7.1 (Apache-2.0) ---
 # 実ファイル名は LICENSE.txt（拡張子なし LICENSE は上流に無く 404。GitHub contents API で確認・2026-06-02）。
@@ -93,22 +93,22 @@ fetch_first "Ollama_MIT.txt" \
   "https://raw.githubusercontent.com/ollama/ollama/v0.40.13/LICENSE" \
   "https://raw.githubusercontent.com/ollama/ollama/main/LICENSE"
 
-# --- Text Embeddings Inference v1.9.3 (Apache-2.0) ---
+# --- Text Embeddings Inference v1.10.0 (Apache-2.0) ---
 fetch_first "TEI_Apache-2.0.txt" \
-  "https://raw.githubusercontent.com/huggingface/text-embeddings-inference/v1.9.3/LICENSE" \
+  "https://raw.githubusercontent.com/huggingface/text-embeddings-inference/v1.10.0/LICENSE" \
   "https://raw.githubusercontent.com/huggingface/text-embeddings-inference/main/LICENSE"
 fetch_first "TEI-NOTICE.txt" \
-  "https://raw.githubusercontent.com/huggingface/text-embeddings-inference/v1.9.3/NOTICE" \
-  "https://raw.githubusercontent.com/huggingface/text-embeddings-inference/v1.9.3/NOTICE.txt"
+  "https://raw.githubusercontent.com/huggingface/text-embeddings-inference/v1.10.0/NOTICE" \
+  "https://raw.githubusercontent.com/huggingface/text-embeddings-inference/v1.10.0/NOTICE.txt"
 
-# --- nginx 1.30.7 (BSD-2-Clause) ---
+# --- nginx 1.30.8 (BSD-2-Clause) ---
 fetch_first "nginx_BSD-2-Clause.txt" \
-  "https://raw.githubusercontent.com/nginx/nginx/release-1.30.7/LICENSE" \
+  "https://raw.githubusercontent.com/nginx/nginx/release-1.30.8/LICENSE" \
   "https://nginx.org/LICENSE"
 
-# --- Mailpit v1.33.0 (MIT) ---
+# --- Mailpit v1.34.0 (MIT) ---
 fetch_first "Mailpit_MIT.txt" \
-  "https://raw.githubusercontent.com/axllent/mailpit/v1.33.0/LICENSE" \
+  "https://raw.githubusercontent.com/axllent/mailpit/v1.34.0/LICENSE" \
   "https://raw.githubusercontent.com/axllent/mailpit/develop/LICENSE"
 
 # --- Dozzle v11.4.3 (MIT) ---

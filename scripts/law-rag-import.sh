@@ -46,12 +46,22 @@ COMPOSE_FILES=(-f docker-compose.yml)
 [ -f docker-compose.secrets.yml ] && COMPOSE_FILES+=(-f docker-compose.secrets.yml)
 dc() { docker compose "${COMPOSE_FILES[@]}" "$@"; }
 
+# 確認の入力は stdin ではなく端末（/dev/tty）から読む。パイプやリダイレクトで渡した
+# RESTORE では続行しない（対話実行の境界を守るため）。端末が無いとき・入力が EOF のときは
+# 中止を表示して終了する。
 confirm() {
-  local prompt="$1"
+  local prompt="$1" reply
   echo ""
   echo "⚠  危険コマンドを実行します: $prompt"
   echo "    続行するには RESTORE と入力してください（その他のキーで中止）:"
-  IFS= read -r reply
+  if ! { : < /dev/tty; } 2>/dev/null; then
+    echo "[import] 中止（端末がありません。ターミナルから対話実行してください）" >&2
+    exit 1
+  fi
+  if ! IFS= read -r reply < /dev/tty; then
+    echo "[import] 中止（入力がありません）" >&2
+    exit 1
+  fi
   [ "$reply" = "RESTORE" ] || { echo "[import] 中止"; exit 1; }
 }
 
@@ -107,12 +117,12 @@ if [ ! -f "$DUMP" ]; then
 fi
 
 # ---- 接続情報・前提チェック ---------------------------------------------------
-pg_user="$(dc exec -T postgres printenv POSTGRES_USER | tr -d '\r\n')"
-pg_db="$(dc exec -T postgres   printenv POSTGRES_DB   | tr -d '\r\n')"
+pg_user="$(dc exec -T postgres printenv POSTGRES_USER < /dev/null | tr -d '\r\n')"
+pg_db="$(dc exec -T postgres   printenv POSTGRES_DB   < /dev/null | tr -d '\r\n')"
 
 for t in "${LAW_TABLES[@]}"; do
   exists="$(dc exec -T postgres psql -U "$pg_user" -d "$pg_db" -tAc \
-    "SELECT to_regclass('public.$t') IS NOT NULL;" | tr -d '\r\n')"
+    "SELECT to_regclass('public.$t') IS NOT NULL;" < /dev/null | tr -d '\r\n')"
   [ "$exists" = "t" ] || {
     echo "[import] エラー: テーブル $t が存在しません。先に migrate を適用してください:" >&2
     echo "    docker compose ${COMPOSE_FILES[*]} run --rm migrate" >&2
@@ -124,7 +134,7 @@ done
 # migration 未適用（旧スキーマ）。明示エラーで migrate を促す（新 dump × 旧スキーマの取り違え防止）。
 has_is_future="$(dc exec -T postgres psql -U "$pg_user" -d "$pg_db" -tAc \
   "SELECT EXISTS (SELECT 1 FROM information_schema.columns
-     WHERE table_name='app_laws_for_indexing' AND column_name='is_future');" | tr -d '\r\n')"
+     WHERE table_name='app_laws_for_indexing' AND column_name='is_future');" < /dev/null | tr -d '\r\n')"
 [ "$has_is_future" = "t" ] || {
   echo "[import] エラー: app_laws_for_indexing.is_future 列がありません（as-of 対応の migration 未適用）。" >&2
   echo "    先に migrate を適用してください: docker compose ${COMPOSE_FILES[*]} run --rm migrate" >&2
@@ -138,7 +148,7 @@ confirm "法令 RAG インポート（${tbl_csv} を TRUNCATE して dump を投
 # ---- TRUNCATE -> data-only restore -------------------------------------------
 echo "[import] TRUNCATE: $tbl_csv"
 dc exec -T postgres psql -U "$pg_user" -d "$pg_db" -v ON_ERROR_STOP=1 \
-  -c "TRUNCATE ${tbl_csv};"
+  -c "TRUNCATE ${tbl_csv};" < /dev/null
 
 echo "[import] pg_restore --data-only --disable-triggers <- $DUMP"
 # --disable-triggers：data-only 投入時の制約/トリガを抑止（postgres ロールは superuser）。
@@ -148,14 +158,14 @@ dc exec -T postgres pg_restore \
 
 echo "[import] ANALYZE + 行数確認:"
 for t in "${LAW_TABLES[@]}"; do
-  dc exec -T postgres psql -U "$pg_user" -d "$pg_db" -q -c "ANALYZE $t;" >/dev/null
-  n="$(dc exec -T postgres psql -U "$pg_user" -d "$pg_db" -tAc "SELECT count(*) FROM $t;" | tr -d '\r\n')"
+  dc exec -T postgres psql -U "$pg_user" -d "$pg_db" -q -c "ANALYZE $t;" < /dev/null >/dev/null
+  n="$(dc exec -T postgres psql -U "$pg_user" -d "$pg_db" -tAc "SELECT count(*) FROM $t;" < /dev/null | tr -d '\r\n')"
   printf '  %-24s %s\n' "$t" "$n"
 done
 
 # as-of dump 検証：law_rag_meta が空＝旧 dump（law-rag-20260801 以前）を新スキーマへ投入した
 # 取り違え。データ基準日が焼き込めず as-of も機能しないため明示エラーにする（新 dump を使うこと）。
-meta_n="$(dc exec -T postgres psql -U "$pg_user" -d "$pg_db" -tAc "SELECT count(*) FROM law_rag_meta;" | tr -d '\r\n')"
+meta_n="$(dc exec -T postgres psql -U "$pg_user" -d "$pg_db" -tAc "SELECT count(*) FROM law_rag_meta;" < /dev/null | tr -d '\r\n')"
 [ "${meta_n:-0}" -ge 1 ] || {
   echo "" >&2
   echo "[import] エラー: 投入した dump に law_rag_meta が含まれていません（as-of 対応前の旧 dump）。" >&2
@@ -165,6 +175,13 @@ meta_n="$(dc exec -T postgres psql -U "$pg_user" -d "$pg_db" -tAc "SELECT count(
 
 echo ""
 echo "[import] データ基準日: $(dc exec -T postgres psql -U "$pg_user" -d "$pg_db" -tAc \
-  "SELECT to_char(egov_fetch_date,'YYYY-MM-DD') || ' (' || release_tag || ')' FROM law_rag_meta WHERE id=1;" | tr -d '\r\n')"
+  "SELECT to_char(egov_fetch_date,'YYYY-MM-DD') || ' (' || release_tag || ')' FROM law_rag_meta WHERE id=1;" < /dev/null | tr -d '\r\n')"
 echo "[import] 完了。RAG（文書検索）で法令検索が利用できます。"
-echo "[import] 疎通確認（任意）: web の法令調査フォームから質問して動作確認できます。"
+# api はデータ基準日（law_rag_meta）と法令名の一覧を起動後に 1 度だけ読んでプロセス内に
+# 保持する。api を動かしたまま投入した場合、再起動するまで前の dump の値が使われ続ける。
+echo ""
+echo "[import] 次の手順（必須）: api を再起動してください。"
+echo "    docker compose ${COMPOSE_FILES[*]} restart api"
+echo "    api はデータ基準日と法令名の一覧を起動時に読み込んで保持します。再起動しないと、"
+echo "    回答の出典に前の dump のデータ基準日・タグが表示され続けます。"
+echo "[import] 疎通確認（任意・api の再起動後に）: web の法令調査フォームから質問して動作確認できます。"

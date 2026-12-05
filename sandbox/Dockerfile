@@ -22,7 +22,7 @@
 # CKV_DOCKER_7: base image は下の ARG default で digest 固定済（checkov が ARG を解決できず誤検知）。
 #checkov:skip=CKV_DOCKER_3:NsJail の namespace 構築に CAP_SYS_ADMIN が要り root 起動必須。子は jail 内 nobody へ降格
 #checkov:skip=CKV_DOCKER_7:base image は ARG default で digest 固定済（checkov が ARG を解決できず誤検知）
-ARG PY_IMAGE=python:3.13-slim@sha256:c33f0bc4364a6881bed1ec0cc2665e6c53c87a43e774aaeab88e6f17af105e4f
+ARG PY_IMAGE=python:3.13.18-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 # NsJail ref＝タグ 3.4 の commit SHA に固定（`git ls-remote https://github.com/google/nsjail.git 3.4` で解決）。
 # master 追従＝floating は不可。submodule kafel も浅取得（git checkout --detach の下流で固定される）。
 ARG NSJAIL_REF=079d70dda4aa1edd9512cfd25ff1e47e316dc355
