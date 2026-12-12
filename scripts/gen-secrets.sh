@@ -225,7 +225,7 @@ align_env_with_secrets() {
 # Docker がマウント先を空ディレクトリとして自動生成し、Dozzle が "users.yml: is a directory" で
 # crash-loop する。これを防ぐため先に実体ファイルを作る。bcrypt 化は dozzle イメージの generate に委譲。
 # イメージは docker-compose.yml の dozzle と同一 digest に固定する。
-DOZZLE_IMAGE="amir20/dozzle:v11.4.3@sha256:244f218c876d6ed766277e71a537f34bfb2c01829e1927737e3673a8327deeb8"
+DOZZLE_IMAGE="amir20/dozzle:v11.6.0@sha256:1c9b6b9f6b020482ad79059733b78105dd4e66e349fe451e00e140e20462fc8c"
 render_dozzle_users() {
   local out="$REPO_ROOT/dozzle/users.yml"
   local user="admin"
@@ -258,6 +258,35 @@ render_dozzle_users() {
   fi
 }
 
+# Mailpit の Web UI と REST API の Basic 認証ファイル secrets/mailpit_ui_auth（htpasswd 形式）を生成。
+# compose が ./secrets/mailpit_ui_auth を MP_UI_AUTH_FILE としてマウントする。未生成のまま up すると
+# Docker がマウント先を空ディレクトリとして作り、Mailpit は「password file not found」で起動しない。
+# ハッシュは SHA-512 crypt（openssl passwd -6）。パスワードは標準入力で渡し、コマンドラインに出さない。
+# パスワードの平文は secrets/mailpit_ui_password（ユーザー名は admin）。
+render_mailpit_ui_auth() {
+  local out="$SECRETS_DIR/mailpit_ui_auth"
+  local user="admin"
+  local hash tmp
+  if [ -d "$out" ]; then
+    echo "[gen-secrets] secrets/mailpit_ui_auth がディレクトリ化していたため削除して作り直します"
+    rmdir "$out" 2>/dev/null || rm -rf "$out"
+  fi
+  if [ -f "$out" ] && [ "${FORCE:-0}" != "1" ]; then
+    echo "[gen-secrets] 既存のためスキップ（再生成は FORCE=1）: mailpit_ui_auth"
+    return 0
+  fi
+  if ! command -v openssl >/dev/null 2>&1; then
+    echo "[gen-secrets] エラー: openssl が無いため secrets/mailpit_ui_auth を生成できません（Mailpit が起動しません）。openssl 導入後に再実行してください。" >&2
+    return 1
+  fi
+  hash="$(openssl passwd -6 -stdin < "$SECRETS_DIR/mailpit_ui_password")"
+  tmp="$(mktemp "$SECRETS_DIR/.mailpit_ui_auth.XXXXXX")"
+  printf '%s:%s\n' "$user" "$hash" > "$tmp"
+  chmod 644 "$tmp"
+  mv "$tmp" "$out"
+  echo "[gen-secrets] 生成: mailpit_ui_auth（ユーザー $user / パスワードは secrets/mailpit_ui_password）"
+}
+
 write_secret "postgres_password"
 write_secret "keycloak_db_password"
 write_secret "keycloak_admin_password"
@@ -268,6 +297,7 @@ write_secret "s3_secret_access_key"
 # filer の書き込み署名鍵（英数のみ＝sed 置換と TOML 文字列の双方で安全）。
 write_secret "seaweedfs_filer_signing_key"
 write_secret "dozzle_admin_password"
+write_secret "mailpit_ui_password"
 
 # テンプレ → 実体（secrets/ 配下）を生成。管理下ファイルは書き換えない（恒久対策）。
 render_secret_configs
@@ -275,10 +305,12 @@ render_secret_configs
 align_env_with_secrets
 # Dozzle simple 認証のユーザー定義（dozzle/users.yml）を生成（マウント footgun 回避）。
 render_dozzle_users
+# Mailpit の Web UI と REST API の Basic 認証ファイル（secrets/mailpit_ui_auth）を生成。
+render_mailpit_ui_auth
 
 # テンプレート（.example）も配置（中身はダミー）。.gitignore 対象＝commit せず、本スクリプトが生成する
 # ローカル参照（必要な機密名の一覧。.example は静的 commit せず script 生成に一本化）。
-for n in postgres_password keycloak_db_password keycloak_admin_password keycloak_admin_user_password keycloak_admin_client_secret s3_secret_access_key seaweedfs_filer_signing_key dozzle_admin_password; do
+for n in postgres_password keycloak_db_password keycloak_admin_password keycloak_admin_user_password keycloak_admin_client_secret s3_secret_access_key seaweedfs_filer_signing_key dozzle_admin_password mailpit_ui_password; do
   ex="$SECRETS_DIR/$n.example"
   [ -f "$ex" ] || printf '%s' "replace-with-a-strong-secret" > "$ex"
 done

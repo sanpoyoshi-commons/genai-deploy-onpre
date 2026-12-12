@@ -44,9 +44,11 @@ repos:
         stages: [pre-push]
 
       # 依存の既知脆弱性（sandbox/requirements.txt 等）。docker 未導入ならスキップ。
+      # image は trivy と同じ理由で tag＋digest で固定する（latest は差し替えが効く）。
+      #   採用版 v2.6.0 は 2026-09-14 リリースで、採用時点（2026-12-05）で 82 日経過。
       - id: osv-scanner
         name: osv-scanner (deps)
-        entry: bash -c 'if command -v docker >/dev/null 2>&1; then docker run --rm -v "$PWD":/src ghcr.io/google/osv-scanner:latest scan source -r /src; else echo "[pre-push] docker 未導入のため osv-scanner をスキップ"; fi'
+        entry: bash -c 'if command -v docker >/dev/null 2>&1; then docker run --rm -v "$PWD":/src ghcr.io/google/osv-scanner:v2.6.0@sha256:afd838850ac1a0fcc15ff4a041dc9ba11123c3f0d2666217a5f0fcf9222b55fa scan source -r /src; else echo "[pre-push] docker 未導入のため osv-scanner をスキップ"; fi'
         language: system
         pass_filenames: false
         stages: [pre-push]

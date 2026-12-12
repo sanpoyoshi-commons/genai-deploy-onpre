@@ -5,9 +5,16 @@
 // Keycloak Admin REST でユーザーを作成する。サービスアカウント client（genai-ai-api-admin・
 // client_credentials・realm-management manage-users）でトークンを取得し、
 //   1. email exact 事前チェック（冪等：既存ならスキップ）
-//   2. POST /users（groups=[/User], requiredActions=[UPDATE_PASSWORD], emailVerified:false）
+//   2. POST /users（groups=[/User], requiredActions=[UPDATE_PASSWORD]）
 //   3. 任意で execute-actions-email（UPDATE_PASSWORD+VERIFY_EMAIL）→ Mailpit に招待リンク着信
 // realm の defaultGroups=[/User] でも User 付与されるが、明示指定で確実にする。
+//
+// emailVerified の扱い（realm は verifyEmail:true）：
+//   - 招待あり（既定）：false で作り、本人が招待リンクの VERIFY_EMAIL を踏んで true になる
+//     （アドレスの持ち主であることを本人が示す）。
+//   - 招待なし（SEND_INVITE=0）：管理者がアドレスを確かめてパスワードを直接渡す運用のため、true で作る。
+// api の KEYCLOAK_ADMIN_REQUIRE_EMAIL_VERIFIED=true の下では、emailVerified が true の利用者だけが
+// チームに追加できる。既存の利用者には作り直しでは効かない（既存ならスキップする）。
 //
 // 実行（deploy リポで、api コンテナ内・内部ネットワーク http://keycloak:8080 を使う）：
 //   set -a && . ./.env && set +a && \
@@ -95,7 +102,8 @@ if (userId) {
     username,
     email,
     enabled: true,
-    emailVerified: false,
+    // 招待なしのときだけ、管理者の確認をもって確認済みにする（上の説明を参照）。
+    emailVerified: !sendInvite,
     groups: ['/User'],
     requiredActions: ['UPDATE_PASSWORD'],
     ...(firstName ? { firstName } : {}),
@@ -139,7 +147,7 @@ if (sendInvite && userId) {
     console.error('  → realm の smtpServer 配線（Mailpit）と client redirect 許可を確認してください。');
     process.exit(1);
   }
-  console.log(`[create-user] 招待メール送信: ${email}（Mailpit UI :8025 で確認 → リンクからパスワード設定）`);
+  console.log(`[create-user] 招待メール送信: ${email}（Mailpit UI :8025 で確認。ユーザー admin・パスワードは secrets/mailpit_ui_password → リンクからパスワード設定）`);
 } else if (!sendInvite) {
   console.log('[create-user] SEND_INVITE=0 のため招待メールはスキップ（パスワードは Admin Console で設定）。');
 }

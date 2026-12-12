@@ -82,7 +82,7 @@ restore_postgres() {
 }
 
 # tar 用 utility image。tag＋digest は docker-compose.yml の seaweedfs と同一に保つ（backup.sh と同じ値）。
-readonly SWFS_IMAGE='chrislusf/seaweedfs:4.55@sha256:7ca46aeae2f223b37e5d91593c17ab37738eec6df6ab69b48a0487f7643342b9'
+readonly SWFS_IMAGE='chrislusf/seaweedfs:4.56@sha256:01e431db4f26c46be5c9a038e52931e7a067066b4d1fa3cbf08f720481f8466d'
 
 resolve_seaweedfs_volume() {
   local vol

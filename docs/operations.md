@@ -11,12 +11,15 @@
 - [メール送信（Mailpit と本番 SMTP）](#メール送信mailpit-と本番-smtp)
 - [「パスワードをお忘れですか」の暫定無効化（解除済み・履歴）](#パスワードをお忘れですかの暫定無効化解除済み履歴)
 - [更新（最新コードに追従する）](#更新最新コードに追従する)
+- [期限を過ぎたデータの削除（pg_cron）](#期限を過ぎたデータの削除pg_cron)
+- [時間帯（日本時間と UTC）](#時間帯日本時間と-utc)
 - [プロファイル（機能の ON/OFF）](#プロファイル機能の-onoff)
 - [chat LLM モデルの選定](#chat-llm-モデルの選定ハードウェア階層別メニュー)
 - [画像生成モデルの配置（sdcpp）](#画像生成モデルの配置sdcpp)
 - [文字起こしモデルの pull（whisper）](#文字起こしモデルの-pullwhisper)
 - [証明書の信頼登録](#証明書の信頼登録ブラウザ警告の解消)
 - [画面に付けるヘッダ（Content-Security-Policy）](#画面に付けるヘッダcontent-security-policy)
+- [API の要求の上限（レート制限と本文の大きさ）](#api-の要求の上限レート制限と本文の大きさ)
 - [ログ閲覧（Dozzle ＋ logs ヘルパー）](#ログ閲覧dozzle--logs-ヘルパー)
 - [バックアップ・リストア](#バックアップリストア)
 
@@ -100,7 +103,10 @@ docker compose exec -T \
 
 - `User` グループ付与＋`UPDATE_PASSWORD` 必須アクション付きでユーザーを作成し、**招待メール**
   （パスワード設定＋メール検証リンク）を送ります。メールは [Mailpit](#メール送信mailpit-と本番-smtp) に届きます。
+  招待で作った利用者は、リンクでメールを確認するまで `emailVerified` が `false` です。
 - 招待メールを送らずに作る場合は `-e SEND_INVITE=0`（パスワードは管理コンソールで設定）。
+  このときは管理者がアドレスを確かめた前提で、`emailVerified: true` で作ります。
+  **本人のものと確かめていないアドレスでは使わないでください。**
 - 同じメールで再実行しても二重作成しません（冪等）。
 
 ### 2. 2 人目以降の SystemAdmin を付与する
@@ -142,6 +148,13 @@ docker compose exec -T api node --input-type=module - < scripts/create-common-ap
 
 - **既定（開発）**：realm に **Mailpit**（`host=mailpit`, `port=1025`, 認証なし）が配線済みです。
   送信メールは **Mailpit Web UI（`http://127.0.0.1:8025/`）** で確認します（実際には外部送信されません）。
+  Web UI と REST API には Basic 認証がかかっています。ユーザーは `admin`、パスワードは
+  `secrets/mailpit_ui_password` の中身です（どちらも `./scripts/gen-secrets.sh` が生成）。
+  認証ファイル `secrets/mailpit_ui_auth` が無いと Mailpit は起動しません。この認証を入れる前から
+  使っている環境は、`./scripts/gen-secrets.sh` を一度実行してください（既存の秘密値はそのまま残り、
+  足りないファイルだけが作られます）。そのあと `docker compose up -d mailpit` で作り直します。
+  パスワードを変えるときは、`secrets/mailpit_ui_password` と `secrets/mailpit_ui_auth` を消してから
+  `gen-secrets.sh` を実行し、Mailpit を再起動します。
 - **本番（外部 SMTP へ切替）**：SMTP パスワードは秘密値のため realm import JSON には焼き込みません。
   Keycloak 管理コンソール（`https://localhost/auth`）→ realm `genai-realm` → **Realm settings → Email**
   で Host / Port / From / 認証情報を設定してください（または逆プロキシ前段で送信を制御）。
@@ -150,6 +163,100 @@ docker compose exec -T api node --input-type=module - < scripts/create-common-ap
 > `defaultGroups` を変えた `genai-realm-realm.template.json` を**既存環境**へ反映するには、
 > (a) 管理コンソールで該当項目を手で直す、または (b) `down -v`（**データロスト**）→ `gen-secrets.sh`
 > → 再起動でクリーンに再 import します。新規環境では `gen-secrets.sh` 生成時点で反映されます。
+> `verifyEmail` の既存環境への反映は、次の節の手順で行います。
+
+## メールの確認を必須にする
+
+チームの作成やメンバーの追加では、api が Keycloak を**メールで検索**して利用者を決めます。
+realm でメールの確認が無効だと、利用者はアカウント画面で自分のメールを、**まだ realm で使われていない
+他人のアドレス**へ確認なしで変えられます。TeamAdmin がそのアドレスでメンバーを追加すると、
+別人のアカウントがチームに入ります。これを塞ぐため、次の 2 つを組み合わせます。
+
+- **realm**：`verifyEmail: true`（Realm settings → Login → **Verify email**）。有効だと、利用者が
+  メールを変えても、新しいアドレスに届くリンクを踏むまでアカウントのメールは変わりません
+  （[Keycloak Server Administration Guide「Update Email Workflow」](https://www.keycloak.org/docs/latest/server_admin/index.html#_update-email-workflow)）。
+  `emailVerified` が `false` の利用者は、ログイン時にメールの確認を求められます。
+- **api**：`KEYCLOAK_ADMIN_REQUIRE_EMAIL_VERIFIED=true`。メールでの利用者解決で、`emailVerified` が
+  `true` の利用者だけを採用します（既定 `false`。`true` ちょうどのときだけ有効）。
+
+確認メールは realm の SMTP 設定で送ります。既定では [Mailpit](#メール送信mailpit-と本番-smtp) に届きます。
+本番で外部へ届けるには、先に SMTP を設定してください。
+
+### 新しく構築する環境
+
+realm のテンプレートで `verifyEmail: true` になっているので、realm 側は何もしなくてよいです。
+初期管理者 `admin` は確認済みで作られます。`create-user.mjs` は、招待ありなら招待リンクで、
+招待なし（`SEND_INVITE=0`）なら作成時に確認済みになります。最初から
+`KEYCLOAK_ADMIN_REQUIRE_EMAIL_VERIFIED=true` を `.env` に書いて構いません。
+
+### すでに動いている環境（順番が大事）
+
+realm は `--import-realm` で**初回のみ**取り込まれるため、テンプレートの変更は既存の realm に効きません。
+次の順番で手で反映します。**手順 3 を手順 2 より先に行うと、正しい利用者もチームに追加できなくなります**
+（api が `emailVerified` が `false` の利用者を「見つからない」として扱うため）。
+
+**手順 1：realm でメールの確認を有効にする。**
+
+管理コンソール：`https://localhost/auth` → realm `genai-realm` → Realm settings → Login →
+**Verify email → On**。
+
+または CLI：
+
+```bash
+# 管理者としてログイン（パスワードはプロンプトで入力）
+docker compose exec keycloak /opt/keycloak/bin/kcadm.sh config credentials \
+  --server http://localhost:8080 --realm master --user admin
+
+# 有効にして、値を確かめる
+docker compose exec keycloak /opt/keycloak/bin/kcadm.sh update realms/genai-realm \
+  -s verifyEmail=true
+docker compose exec keycloak /opt/keycloak/bin/kcadm.sh get realms/genai-realm \
+  --fields realm,verifyEmail
+```
+
+**手順 2：既存の利用者の `emailVerified` をそろえる。**
+
+まだ確認していない利用者を一覧します。
+
+```bash
+docker compose exec keycloak /opt/keycloak/bin/kcadm.sh get users -r genai-realm \
+  -q emailVerified=false --limit 1000 --fields id,username,email,emailVerified
+```
+
+一覧の利用者ごとに、どちらかを行います。
+
+- **本人に確認してもらう（推奨）**：手順 1 のあと、その利用者が次にログインすると確認メールが届きます。
+  リンクを踏むと `true` になります。
+- **管理者が確認済みにする**：そのアドレスが**本人のものだと別の手段で確かめた場合だけ**、
+  確認済みにします。メールを他人のアドレスに変えた利用者を確認済みにしてしまわないよう、
+  一括では変えないでください。
+
+  ```bash
+  docker compose exec keycloak /opt/keycloak/bin/kcadm.sh update users/<利用者の id> \
+    -r genai-realm -s emailVerified=true
+  ```
+
+管理コンソールでは Users → 利用者を選ぶ → Details の **Email verified** を On にして保存します。
+
+チームに追加したい利用者がすべて確認済みになったことを、上の一覧のコマンドでもう一度確かめます。
+
+**手順 3：api でメールの確認を必須にする。**
+
+`.env` に次の 1 行を足し、api を作り直します。
+
+```bash
+KEYCLOAK_ADMIN_REQUIRE_EMAIL_VERIFIED=true
+```
+
+```bash
+docker compose up -d api
+```
+
+**確かめ方**：web の「チーム管理」で、`emailVerified` が `false` の利用者のメールでメンバーを追加すると
+「見つからない」（404）になり、確認済みの利用者は追加できること。
+
+**戻し方**：問題があれば `.env` の値を `false` にして `docker compose up -d api` で戻せます
+（realm の Verify email はそのままで構いません）。
 
 ## 「パスワードをお忘れですか」の暫定無効化（解除済み・履歴）
 
@@ -258,6 +365,14 @@ docker compose up -d      # 変更コンテナを再作成。migrate が DB マ�
 
 `docker compose up -d --build` でビルドと再作成をまとめても構いません。
 
+> **api のコンテナを作り直したら、nginx を読み直してください**（`docker compose exec nginx nginx -s reload`）。
+> nginx の `upstream api_upstream` は起動のときに一度だけ api の名前を引くため、作り直しで api の IP が
+> 変わると、読み直すまで api への経路が 502 になることがあります。`.env` の値を変えて api や worker を
+> 作り直したとき（AI アプリの宛先の設定・LLM の価格表と予算など）も同じです。
+>
+> **`docker-compose.yml` で nginx の `command` が変わった更新では**、reload や restart では新しい
+> `command` が使われません。`docker compose up -d nginx` で nginx を作り直してください。
+
 **Web（`genai-web-onpre`）**
 
 ```bash
@@ -283,6 +398,111 @@ git -C ../genai-web-onpre pull
 > ```
 >
 > 新規環境（ボリューム新規作成）ではこの手順は不要です。
+
+---
+
+## 期限を過ぎたデータの削除（pg_cron）
+
+業務 DB の行のうち、期限（`expire_at`）を過ぎたものは、DB の中で動くジョブ（拡張 pg_cron）が消します。
+ジョブは `postgres-cron-init` が `docker compose up -d` のたびに作り直します（`postgres/cron/ttl-jobs.sql`。
+同じ名前のジョブは上書きされるので、何度走っても重複しません）。
+
+| ジョブ | 対象 | 間隔 | 1 回に消す上限 |
+|---|---|---|---|
+| `ttl-llm-usage` | LLM の使用量の記録（`llm_usage`） | 5 分ごと | 10,000 行 |
+| `ttl-chats` | チャット（`chats`）。発言（`messages`）はチャットと一緒に消える | 5 分ごと | 100 チャット |
+| `cron-job-run-details-purge` | pg_cron の実行記録（`cron.job_run_details`）のうち 7 日より古い行 | 毎日 03:17（`GENAI_TZ` の時間帯。既定は日本時間） | なし |
+
+- **期限で消さないもの**：システムプロンプト（`system_contexts`）と、`expire_at` が空の行
+  （AI アプリの実行履歴・文字起こしのジョブ・ナレッジ集など）。
+- **発言（`messages`）は、発言そのものの期限では消しません。** チャットが消えた時に一緒に消えるだけです。
+  チャットの期限は、発言のたびに延びます（api 側）。
+- 1 回に消す件数に上限を付けているので、溜まっていても DB を長く押さえません。
+  溜まっている分は、次の回以降に少しずつ消えます。
+- ジョブの時刻は `GENAI_TZ`（既定は日本時間）で読みます（compose の postgres が `cron.timezone` に渡します）。
+  **postgres のサーバの `timezone`（と環境変数 `TZ`・`PGTZ`）は UTC のままにしてください。** 変えると、
+  api が書く日時の列がずれます。compose が `timezone=UTC` を明示して固定しています
+  （[時間帯（日本時間と UTC）](#時間帯日本時間と-utc)）。
+
+### すでに動いている環境に入れる
+
+pg_cron は postgres の起動時に読み込む必要があるため、**postgres のコンテナの作り直し（再起動）が要ります**。
+作り直しの前に、業務 DB のバックアップを取っておくことを勧めます（[バックアップ・リストア](#バックアップリストア)）。
+
+```bash
+# 1. バックアップ（例）
+docker compose exec -T postgres pg_dump -U genai -d genai -Fc > genai-$(date +%Y%m%d).dump
+# 2. pg_cron 入りのイメージを作る
+docker compose build postgres
+# 3. postgres を作り直す（shared_preload_libraries を読み込ませる）
+docker compose up -d postgres
+# 4. 全体を上げる（migrate の後に postgres-cron-init がジョブを作る）
+docker compose up -d
+```
+
+api と worker を作り直したら、`docker compose exec nginx nginx -s reload` で nginx を読み直してください
+（[更新](#更新最新コードに追従する) と同じ理由です）。secrets オーバーレイ運用なら、build / up とも
+2 ファイル指定（`-f docker-compose.yml -f docker-compose.secrets.yml`）にします。新しく作る環境では、
+いつもの `docker compose up -d` だけで入ります。
+
+### 確かめ方
+
+```bash
+# 登録されたジョブ
+docker compose exec postgres psql -U genai -d genai -c 'SELECT jobname, schedule, active FROM cron.job ORDER BY jobname;'
+# 直近の実行結果（status が failed の行があれば return_message を見る）
+docker compose exec postgres psql -U genai -d genai -c 'SELECT j.jobname, d.status, d.return_message, d.start_time FROM cron.job_run_details d JOIN cron.job j USING (jobid) ORDER BY d.start_time DESC LIMIT 10;'
+# 初期化の記録
+docker compose logs postgres-cron-init
+```
+
+`POSTGRES_USER` / `POSTGRES_DB` を変えている場合は、`-U` と `-d` をその値にしてください。
+
+---
+
+## 時間帯（日本時間と UTC）
+
+全部のコンテナの時間帯は `.env` の `GENAI_TZ`（IANA 名）1 つで決まります。**既定は日本時間（`Asia/Tokyo`）**です。
+各コンテナには環境変数 `TZ` として渡り、プロセスの時刻とログの時刻がこの時間帯で出ます。
+変数の一覧と、時間帯に従わないものは [env-reference.md §14](env-reference.md#14-時間帯genai_tz) を見てください。
+
+- **業務 DB（`postgres`）と `keycloak-db` のサーバの `timezone` は、`GENAI_TZ` によらず UTC です。**
+  DB のログの時刻（`log_timezone`）だけが `GENAI_TZ` に従います。DB に入っている日時のデータは変わりません。
+- `LLM_BUDGET_TZ`（予算の日と月の区切り）と pg_cron のジョブの時刻も、書かなければ `GENAI_TZ` に従います。
+
+### UTC に戻す
+
+`.env` に次の 1 行を書き、反映します。
+
+```bash
+# .env
+GENAI_TZ=UTC
+```
+
+```bash
+docker compose up -d
+```
+
+予算の区切りだけを日本時間のままにしたいときは、`LLM_BUDGET_TZ=Asia/Tokyo` も書きます。
+
+### 反映するときに起きること
+
+- `TZ` が変わったコンテナは、`docker compose up -d` で**作り直されます**（データのボリュームはそのまま）。
+  2026-12-12 の更新を入れるときも、全部のコンテナが一度作り直されます。
+- 業務 DB は作り直しで `log_timezone` と `cron.timezone` が変わります。DB の中のデータは変わりません。
+- 一度きりのサービス `tzdata-init` が、時間帯のデータをボリューム `tzdata` に写してから、ほかのサービスが起動します。
+  ボリューム `tzdata` は消しても、次の `docker compose up -d` で写し直されます。
+- **シェルに `GENAI_TZ` を書いていると、`.env` より優先されます。** `.env` の値が効かないときは
+  `echo "$GENAI_TZ"` で確かめてください。
+
+### 確かめ方
+
+```bash
+# コンテナの時刻（例：api）
+docker compose exec api date
+# 業務 DB：timezone は UTC、log_timezone は GENAI_TZ
+docker compose exec postgres psql -U genai -d genai -c 'SHOW timezone' -c 'SHOW log_timezone'
+```
 
 ---
 
@@ -534,6 +754,10 @@ docker compose --profile image up -d sdcpp
   相当機能が無いため非対応（501）です。
 - **ライセンスを重視する場合**：Apache-2.0 のモデル（例：FLUX.1-schnell）も配置できます
   （高品質ですが VRAM 要件が高く、実用上 GPU が要ります）。
+- **メモリの上限**：sdcpp には既定で 8g の上限があります（`SDCPP_MEM_LIMIT`）。重みと計算用の領域は
+  すべてホストのメモリに載ります。SD1.5 の 512×512 は収まりますが、1024×1024（実測で約 11.1GiB）や
+  SD1.5 より大きいモデルを使うときは `SDCPP_MEM_LIMIT=14g` などに上げてください。
+  決め方は [env-reference.md §13](env-reference.md#13-メモリの上限apiworkersdcpp) を参照。
 
 ---
 
@@ -656,6 +880,42 @@ form-action 'self'; frame-ancestors 'none'
 
 ---
 
+## API の要求の上限（レート制限と本文の大きさ）
+
+nginx は `/api/` に、要求の頻度と同時接続数の上限を掛けます。1 人が要求を大量に並べて、
+共有の api・LLM・画像生成をほかの利用者が使えなくなるのを止めるためです。上限を超えた要求には
+**429** を返します。
+
+| 対象 | 要求の頻度 | 一度に許す超過（burst） | 同時接続数 |
+|---|---|---|---|
+| 利用者ごと（ログインのトークンで数える） | 10 本/秒 | 60 本 | 8 本 |
+| IP ごと | 50 本/秒 | 300 本 | 64 本 |
+| 重い経路の、利用者ごとの同時実行 | — | — | 3 本 |
+
+- **重い経路**は、チャットの生成（`/api/predict`・`/api/predict/stream`・`/api/predict/title`）、
+  画像生成、ナレッジ集と法令調査の回答、`/api/judge`、Code Interpreter、外部アプリの実行です。
+- **利用者ごと**は、`Authorization` ヘッダーのトークンの末尾を目印にして数えます（トークンの無い
+  要求は IP で数えます）。社内の NAT などで多くの利用者が 1 つの IP に見えても、互いの枠を
+  食い合わないようにするためです。**IP ごと**の上限は、その場合を見込んで緩めにしてあります。
+  1 つの IP の後ろで 5〜6 人を超える人が同時に使う場合は、IP ごとの値を上げてください。
+- 値の根拠（web が 1 画面で並べて出す要求の数など）と設定の実体は
+  `nginx/conf.d/01-ratelimit.conf`（数え方と値）と `nginx/conf.d/api-proxy.inc`（`/api/` で
+  効かせる所）にあります。
+- **本文の上限は `/api/` で 48 MB** で、api の `API_JSON_BODY_LIMIT` の既定（`48mb`）にそろえて
+  います。`API_JSON_BODY_LIMIT` を上げたときは、`api-proxy.inc` の `client_max_body_size` も
+  同じだけ上げてください（nginx の側が低いと、api に届く前に 413 になります）。添付ファイルの
+  本体は署名付き URL で 8443 番へ直接送るので、この上限は掛かりません。
+- 値を変えたら nginx を再起動します（設定はファイルを読み直すだけなので、作り直しは要りません）。
+
+  ```bash
+  docker compose restart nginx
+  ```
+
+- 止められた要求は、nginx のエラーログ（`docker compose logs nginx`）に `limiting requests` または
+  `limiting connections` の行で出ます。普段の使い方でこの行が出るときは、値を上げてください。
+
+---
+
 ## ログ閲覧（Dozzle ＋ logs ヘルパー）
 
 各サービスのコンテナログはすべて **Docker `json-file` ドライバ**（`max-size=100m` /
@@ -667,14 +927,14 @@ form-action 'self'; frame-ancestors 'none'
 
 ### Dozzle UI（既定 `http://127.0.0.1:9980/`、localhost のみ）
 
-localhost バインド・simple 認証必須・`docker.sock` を read-only マウント・操作系
+localhost バインド（`MGMT_BIND`。`HTTP_BIND` を LAN の IP にしても変わらない）・simple 認証必須・`docker.sock` を read-only マウント・操作系
 （actions / shell）無効・Analytics 送信無効、をデフォルトで設定済みです。
 simple 認証ユーザー（`admin`）は初期設定の `./scripts/gen-secrets.sh` が
 自動生成します（パスワードは `secrets/dozzle_admin_password`）。**パスワードを変える・
 ユーザーを追加する**ときは、次のコマンドで `dozzle/users.yml` を作り直します：
 
 ```bash
-docker run --rm amir20/dozzle:v11.4.3 generate <user> --password <pw> --name <name> > dozzle/users.yml
+docker run --rm amir20/dozzle:v11.6.0 generate <user> --password <pw> --name <name> > dozzle/users.yml
 ```
 
 UI は英語表記ですが、**ブラウザの自動翻訳機能を ON にすれば日本語化されます**
@@ -734,9 +994,14 @@ nginx の access_log も統一された JSON 形式（`service` / `level` / `com
 `upstream_*` 等）で出力するため、`./scripts/logs.sh req <id>` で **nginx と api の両ログを
 1 コマンドに統合**できます（ケース①画面真っ白／ケース④ログイン失敗の動線）。
 
-> 注：本配布物は外部公開を nginx のみに限定します。Docker の `ports` は
-> ホストの ufw を迂回するため、LAN 公開時はホスト側 iptables/ufw による補助制限が
-> 必須です（今後のデプロイ手順書で詳述）。
+> 注：本配布物は外部公開を nginx のみに限定します。`HTTP_BIND` を LAN の IP にしても、
+> 管理系の UI（Keycloak 直通 8088・Mailpit 8025・Dozzle 9980）は別の変数 `MGMT_BIND`
+> （既定 `127.0.0.1`）で bind されるため、localhost に留まります。`MGMT_BIND` は LAN の IP に
+> しないでください（Mailpit の UI ではパスワード再設定のメールを読めるため、認証があっても
+> LAN に出さないでください。メールを読めればアカウントを乗っ取れます）。別の端末から管理系の UI を見るときは、SSH のポート転送
+> （例：手元の 8025 をサーバの `127.0.0.1:8025` へ転送）を使います。
+> Docker の `ports` はホストの ufw を迂回するため、LAN 公開時はホスト側 iptables/ufw による
+> 補助制限が必須です（今後のデプロイ手順書で詳述）。
 
 ### 無視してよい警告
 

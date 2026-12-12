@@ -132,7 +132,7 @@ cp .env.example .env
 #    本リポジトリは web のビルド済み成果物を同梱しない。Docker 内でビルドするためホストに node 不要。
 ./scripts/build-web.sh
 
-# 5. カスタムイメージを初回ビルド（postgres=pgvector/pg_bigm・api/migrate=../genai-ai-api-onpre）。
+# 5. カスタムイメージを初回ビルド（postgres=pgvector/pg_bigm/pg_cron・api/migrate=../genai-ai-api-onpre）。
 docker compose build
 ```
 

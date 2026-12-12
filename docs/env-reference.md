@@ -14,12 +14,14 @@
 
 | 変数 | 既定 | 説明 |
 |---|---|---|
-| `HTTP_BIND` | `127.0.0.1` | 全公開ポートの bind アドレス。LAN 公開時は実 IP（例 `192.168.x.x`）に。 |
+| `HTTP_BIND` | `127.0.0.1` | nginx（`HTTP_PORT` / `HTTPS_PORT` / `S3_PORT`）の bind アドレス。LAN 公開時は実 IP（例 `192.168.x.x`）に。管理系の UI はこの値では動かない。 |
+| `MGMT_BIND` | `127.0.0.1` | 管理系の UI（Keycloak 直通 `KEYCLOAK_HTTP_PORT`・Mailpit `MAILPIT_UI_PORT`・Dozzle `DOZZLE_PORT`）の bind アドレス。**LAN に出さないこと**（Mailpit の UI ではパスワード再設定のメールを読める。Basic 認証はあるが、LAN に出す前提の防御ではない）。別の端末から見るときは SSH のポート転送を使う。 |
 | `HTTP_PORT` / `HTTPS_PORT` | `80` / `443` | nginx の HTTP / HTTPS。 |
 | `S3_PORT` | `8443` | SeaweedFS(S3) 公開ポート。`S3_PUBLIC_ENDPOINT` の `:port` と一致させる。 |
+| `S3_UPLOAD_MAX_BYTES` | `134217728` | `S3_PORT` へ署名付き URL で上げる本文 1 回あたりのバイト数の上限（128MiB）。超えると nginx が 413 で断る。文字起こしの音声の上限（api の既定 128MiB）に合わせた値で、ナレッジの文書（`KNOWLEDGE_MAX_BYTES`）と添付はこの内側に収まる。正の整数以外（空・`0`・`128m` のような単位つき）は既定に戻る。nginx の作り直しで反映（reload では変わらない）。 |
 | `KEYCLOAK_HTTP_PORT` | `8088` | Keycloak 管理コンソール（localhost のみ）。 |
-| `MAILPIT_UI_PORT` | `8025` | Mailpit Web UI。 |
-| `DOZZLE_PORT` | `9980` | Dozzle ログ閲覧 UI。 |
+| `MAILPIT_UI_PORT` | `8025` | Mailpit Web UI（localhost のみ）。Basic 認証つき（ユーザー `admin`、パスワードは `secrets/mailpit_ui_password`）。 |
+| `DOZZLE_PORT` | `9980` | Dozzle ログ閲覧 UI（localhost のみ）。 |
 | `LOG_LEVEL` | `info` | api / worker のログレベル。 |
 
 ## 2. 認証（Keycloak）
@@ -31,6 +33,7 @@
 | `KEYCLOAK_ISSUER` | `https://localhost/auth/realms/genai-realm` | JWT 検証の issuer。通常は `KEYCLOAK_HOSTNAME` に合わせる（内部既定で十分）。 |
 | `KEYCLOAK_JWKS_URI` / `KEYCLOAK_AUDIENCE` | コンテナ内部既定 | JWKS 取得 URL / 受け入れ aud。通常変更不要。 |
 | `KEYCLOAK_ADMIN_BASE_URL` / `_REALM` / `_CLIENT_ID` | 内部既定 | Admin REST 連携（teams CRUD）。非秘密の固定値。 |
+| `KEYCLOAK_ADMIN_REQUIRE_EMAIL_VERIFIED` | `false` | `true` のとき、チーム作成・メンバー追加のメール検索で `emailVerified` が true の利用者だけを採用する。**既存の利用者を確認済みにそろえてから** `true` にする。手順は [operations.md「メールの確認を必須にする」](./operations.md#メールの確認を必須にする)。 |
 
 > `KEYCLOAK_ADMIN_PASSWORD` / `KEYCLOAK_DB_PASSWORD` / `KEYCLOAK_ADMIN_CLIENT_SECRET` は機密 → [§12](#12-機密値と-secrets)。
 
@@ -56,6 +59,33 @@
 | `OLLAMA_MAX_LOADED_MODELS` | `1` | ollama が同時常駐するモデル数の上限。既定 1（低 RAM 単一ボックス向け）。1 なら新モデルのロード時に旧モデルを自動アンロードするため、セレクタでモデルを切り替えても二重常駐で OOM/スワップ枯渇しない。RAM に余裕（16GB+）があれば 2 以上に上げてよい。 |
 
 クラウド / vLLM / Bedrock の API キー・モデル・region は `.env.example` のコメント参照（キーは機密＝既定空）。
+
+### 使用量の記録と cloud の予算上限
+
+api は LLM を呼ぶたびに、使用量を DB の `llm_usage` に 1 行書きます（利用者・モデル・用途・トークン数・
+かかった時間・推計の費用・結果）。**プロンプトと出力の本文は残しません。** 記録の期限は 364 日で、
+期限を過ぎた行は DB の中のジョブ（pg_cron）が消します（[operations.md「期限を過ぎたデータの削除」](operations.md#期限を過ぎたデータの削除pg_cron)）。利用者は、画面の「使用量」（`/usage`）で
+**自分の分だけ**を日別・モデル別・用途別に見られます（1 回に引ける期間は 92 日まで）。
+
+価格表と予算は **cloud の経路（`openai` / `anthropic` / `gemini` / `bedrock`）にだけ**効きます。
+`ollama` / `vllm` は記録だけして止めないので、ローカルのモデルだけを使うなら下の値は空のままで構いません。
+`OPENAI_BASE_URL` をローカルのサーバーに向けた `openai` も、費用の安全側として cloud として扱います。
+
+| 変数 | 渡す先 | 既定 | 説明 |
+|---|---|---|---|
+| `LLM_PRICING_JSON` | api | 空 | cloud のモデルの価格表（100 万トークンあたりの米ドル）。書式は `{"<model-id>":{"inputUsdPerMTok":1.0,"outputUsdPerMTok":4.0}}`（数値は例）。**価格表に無い cloud のモデルは呼ばずに止めます**（503・`LLM_PRICING_MISSING`）。空のままだと cloud のモデルはすべて止まります。 |
+| `LLM_BUDGET_USD_DAILY` / `LLM_BUDGET_USD_MONTHLY` | api | 空（上限なし） | 1 日 / 1 か月の上限（米ドル・正の数）。**全利用者の合計**で数えます。上限に達すると cloud の呼び出しを止めます（429・`LLM_BUDGET_EXCEEDED`）。 |
+| `LLM_BUDGET_TZ` | api | `GENAI_TZ` の値（その既定は `Asia/Tokyo`） | 日と月の区切りに使う時間帯（IANA 名。例 `UTC`）。使用量の画面の日付もこれで切ります。書かなければ [`GENAI_TZ`](#14-時間帯genai_tz) に従います。全体の時間帯と別にしたいときだけ書きます。2026-12-11 に既定を `UTC` から `Asia/Tokyo` に、2026-12-12 に `GENAI_TZ` に従う形に変えました。 |
+
+- **読めない値では api が起動しません**（JSON として読めない価格表・負の単価・0 以下の予算・知らない時間帯）。
+  黙って「上限なし」や「価格 0」として動かないためです。`docker compose logs api` に変数名が出ます。
+- `.env` には JSON を**引用符で囲まずに 1 行で**書きます（`MODEL_IDS` と同じ）。値に「 #」（空白と #）を
+  含めると、そこから後ろがコメントとして切られます。
+- **予算はソフトな上限です。** 呼び出しの前にそれまでの合計を見て止めるため、同時に届いた要求や、
+  1 回で大きく使う要求で、上限を少し超えることがあります。
+- 応答が途中で切れた・失敗したなどで、プロバイダから使用量が届かないときは、文字数から見積もって記録します
+  （1 トークン ≒ 1 文字、画像 1 枚 1,600 トークン）。費用を少なく数えない側の近似です。
+- 推計の費用は、この価格表とトークン数から計算した目安です。請求額はプロバイダの管理画面で確かめてください。
 
 ### 判定（`POST /api/judge`・`--profile llm`）
 
@@ -255,10 +285,61 @@
 | 変数 | 既定 | 説明 |
 |---|---|---|
 | `SQS_ENDPOINT` / `EXAPP_QUEUE_URL` | ElasticMQ 既定 | 非同期キュー。 |
-| `EXAPP_ALLOW_PRIVATE_ENDPOINTS` / `EXAPP_ENDPOINT_ALLOWLIST` | `false` / 空 | SSRF ガード。ローカル ExApp を叩くには `true`＋allowlist。 |
-| `EXAPP_HTTP_TIMEOUT_MS` | `30000` | 外部呼び出しタイムアウト。 |
+| `EXAPP_ALLOW_PRIVATE_ENDPOINTS` / `EXAPP_ENDPOINT_ALLOWLIST` | `false` / 空 | SSRF ガード（private の宛先）。ローカル ExApp を叩くには `true`＋allowlist（host または IPv4 CIDR、カンマ区切り）。**api と worker の両方が読むので同じ値にする**（下の「宛先の検査」）。 |
+| `EXAPP_INVOKABLE_HOSTNAMES` | 空 | 公開の宛先として呼び出してよいホスト名（JSON の配列）。**空なら公開の宛先はすべて拒否**。api と worker の両方が読む。書き方は下の「公開の宛先の許可リスト」。 |
+| `EXAPP_HTTP_TIMEOUT_MS` | `30000` | 外部呼び出し 1 回の期限。ヘッダーの受信から本文を読み終えるまでの全体に掛かる。過ぎたら中断して再試行する。worker は 1 件のジョブに、この値＋30 秒の期限も掛ける。 |
+| `EXAPP_MAX_RESPONSE_BYTES` | `33554432`（32MiB） | 外部呼び出しの応答本文の上限（バイト）。超えたら読み込みを中断し、そのジョブを error で終える（再試行しない）。artifacts は base64 で本文に入るため、元のファイルの約 1.33 倍になる。大きな成果物を返す ExApp を使うときは上げる。 |
 | `EXAPP_ARTIFACT_THRESHOLD_BYTES` | `10240` | これ超の出力は artifacts バケットへ退避。 |
 | `EXAPP_APIKEY_ENC_KEY` | 空 | apiKey 暗号鍵（任意）。設定時は worker と同一値必須 → 機密扱い [§12](#12-機密値と-secrets)。 |
+
+### 宛先の検査
+
+AI アプリの宛先（endpoint）は、**api が登録・更新・複製の時に**、**worker が呼び出しの直前に**、同じ規則で
+検査します。片方にだけ値を渡すと、登録で止まる（400）か、登録できても実行が error になります。
+
+1. URL として読めない・`http:` と `https:` 以外・利用者名やパスワードを含む・`#` を含む → 拒否
+2. localhost・プライベートの IPv4・リンクローカル・**点を含まないホスト名（コンテナ名など）**・IPv6 のアドレス
+   → private の宛先。`EXAPP_ALLOW_PRIVATE_ENDPOINTS=true` かつ `EXAPP_ENDPOINT_ALLOWLIST` に一致する時だけ
+   許可（`http:` も可）
+3. それ以外 → 公開の宛先。`https:` に限り、`EXAPP_INVOKABLE_HOSTNAMES` に一致する時だけ許可
+
+拒否の理由コードは、`EXAPP_ENDPOINT_PRIVATE_BLOCKED`（private を許していない）・
+`EXAPP_ENDPOINT_PRIVATE_NOT_ALLOWED`（allowlist に無い）・`EXAPP_ENDPOINT_HTTPS_REQUIRED`（公開の宛先が http）・
+`EXAPP_ENDPOINT_NOT_INVOKABLE`（公開の宛先が許可リストに無い）・`EXAPP_ENDPOINT_INVALID` です。
+ログとエラーには理由コードとホスト名だけが出ます（URL の全体は出しません）。
+
+**IPv6 の宛先**は、アドレスに点を含まないため、すべて private の宛先として扱われます。
+`EXAPP_ENDPOINT_ALLOWLIST` にはアドレスを角括弧付き（`[fd00::1]`）でも無し（`fd00::1`）でも書けます
+（どちらも同じに一致します）。CIDR で書けるのは IPv4 だけです。`EXAPP_INVOKABLE_HOSTNAMES` に IPv6 を
+書いても、先に private として判定されるので効きません。
+
+**限界**：ホスト名の DNS は引きません。公開のドメインでも、名前の解決先が内部のアドレスなら届いてしまいます。
+公開の宛先は、信頼できるホストに絞って許可してください。
+
+### 公開の宛先の許可リスト（`EXAPP_INVOKABLE_HOSTNAMES`）
+
+JSON の配列で、項目は次の 4 種です。`.env` には引用符で囲まずに 1 行で書きます。
+
+| 項目 | 一致するもの |
+|---|---|
+| `"api.example.com"` | ホスト名の完全一致 |
+| `"*.example.com"` | `a.example.com` などのサブドメイン（**親の `example.com` そのものは含まない**） |
+| `{"regex": "app-[0-9]+\\.example\\.com"}` | ホスト名の全体に一致する正規表現（大文字と小文字は区別しない） |
+| `"*"` | すべてのホスト名 |
+
+```dotenv
+EXAPP_INVOKABLE_HOSTNAMES=["api.example.com","*.apps.example.com"]
+```
+
+- 書くのはホスト名だけです。スキーム・パス・ポートは書けません（ポートでは絞れず、どのポートにも一致します）。
+  国際化ドメインは punycode（`xn--...`）で書きます。
+- 読めない項目は 1 つずつ捨て、残りを使います。値全体が JSON として読めない・配列でないときは、空と同じ
+  （公開の宛先をすべて拒否）になります。
+- **誰でもサブドメインを作れる共有のドメイン**（クラウドの関数や API ゲートウェイの既定のドメインなど）を
+  `*.` や regex でまとめて許可しないでください。第三者が用意した宛先まで呼び出せてしまいます。
+  その場合は使うホスト名を完全一致で並べます。
+- regex では量指定子を入れ子にしないでください（例 `(.*\.)*example\.com`）。長いホスト名で照合の時間が急に
+  伸びます。
 
 ## 11. オブジェクトストレージ（SeaweedFS / S3）
 
@@ -270,7 +351,7 @@
 | `S3_REGION` / `S3_ACCESS_KEY_ID` | `us-east-1` / `genai-s3-dev-key` | 署名 region / アクセスキー。 |
 | `FILE_BUCKET_NAME` / `AUDIO_BUCKET_NAME` / `ARTIFACTS_BUCKET_NAME` | `genai-*` | バケット名。 |
 | `KNOWLEDGE_BUCKET_NAME` | `genai-knowledge` | ナレッジ集に入れた文書の**原本**の置き場所。チャットの添付（`FILE_BUCKET_NAME`）とは寿命と削除の規則が違うため、バケットを分けている（添付は会話を消せば用済みだが、こちらは利用者が消すまで残り、抽出のやり直しの元になる）。投入の上限は [§5 の「ナレッジ集への投入」](#ナレッジ集への投入自分の文書を入れて検索と質問をする) を参照。 |
-| `API_JSON_BODY_LIMIT` | `48mb` | api リクエストボディ上限。添付は base64 で本文に載る。**web は文書と画像を別枠で数える**ため、1 通に文書 5 件×4.5MB（base64 で約 30MB）と画像 3 件×2MB（約 8MB）＝**合計 約 38MB** を載せられる。**会話の履歴は毎回まるごと送り直される**ので、添付を含む会話が長く続くとこの上限を超えうる（超えると 413）。そのときは値を上げるか、会話を分ける。 |
+| `API_JSON_BODY_LIMIT` | `48mb` | api リクエストボディ上限。添付は base64 で本文に載る。**web は文書と画像を別枠で数える**ため、1 通に文書 5 件×4.5MB（base64 で約 30MB）と画像 3 件×2MB（約 8MB）＝**合計 約 38MB** を載せられる。**会話の履歴は毎回まるごと送り直される**ので、添付を含む会話が長く続くとこの上限を超えうる（超えると 413）。そのときは値を上げるか、会話を分ける。**上げるときは nginx の `/api/` の上限（`nginx/conf.d/api-proxy.inc` の `client_max_body_size 48m`）も同じだけ上げる**（nginx 側が低いと api に届く前に 413 になる）。→ [operations.md](operations.md#api-の要求の上限レート制限と本文の大きさ) |
 
 > `S3_SECRET_ACCESS_KEY` は機密 → [§12](#12-機密値と-secrets)。
 
@@ -294,3 +375,122 @@ docker compose -f docker-compose.yml -f docker-compose.secrets.yml up -d
 ```
 
 詳細は [docs/operations.md（パスワードの扱い）](operations.md#パスワードの扱いenv-と-docker-secrets) を参照。
+
+## 13. メモリの上限（api・worker・sdcpp）
+
+1 つのサービスがメモリを使い切ったときに、ホスト上のほかのコンテナまで巻き込まないための上限です
+（`mem_limit`）。上限に達したサービスだけが止まり、`restart: unless-stopped` で戻ります。
+ホストのメモリより大きい値にしても害はありません（そのときは上限として効かないだけです）。
+
+| 変数 | 既定 | 説明 |
+|---|---|---|
+| `API_MEM_LIMIT` | `4608m` | api コンテナの上限。文書の解析の子プロセスもこの中で数える。 |
+| `API_MAX_OLD_SPACE_MB` | `1024` | api 本体の V8 ヒープの上限（MiB、`NODE_OPTIONS=--max-old-space-size`）。子プロセスには引き継がれない。 |
+| `WORKER_MEM_LIMIT` | `1536m` | worker コンテナの上限（`--profile queue`）。 |
+| `WORKER_MAX_OLD_SPACE_MB` | `512` | worker の V8 ヒープの上限（MiB）。 |
+| `SDCPP_MEM_LIMIT` | `8g` | 画像生成（sdcpp）コンテナの上限（`--profile image`）。 |
+
+値の書き方は Docker の `mem_limit` と同じです（`4608m`・`8g` など）。ヒープの上限は MiB の整数で書きます。
+
+### 既定値の決め方
+
+**api（4608m ＝ 本体 1536 ＋ 子プロセス 2 × 1536）**
+
+- api は、チャットの添付とナレッジ集に入れる文書（PDF・HTML・docx・xlsx）を、別の子プロセスで解析します。
+  子プロセスは 1 つの api で同時に 2 件までで、ヒープの上限は添付で 256MiB、ナレッジ集で 1024MiB です。
+  ヒープの外（展開したバイト列など）も含めた RSS が「ヒープの上限＋512MiB」を超えると、api が子プロセスを止めます。
+  したがって子プロセス 1 件は最大で約 1536MiB、2 件で約 3072MiB です。
+- 本体はヒープ 1024MiB に、ヒープの外の 512MiB（リクエストの本文 `API_JSON_BODY_LIMIT` 既定 48MB の Buffer、
+  base64 から戻した添付、コード）を足して 1536MiB と見込んでいます。
+- 本体のヒープは `mem_limit` より先に止まるようにしてあります。上限に達すると、OOM kill ではなく
+  `JavaScript heap out of memory` のログを残して落ちるので、原因を追えます。
+- **値を変えるときは `API_MEM_LIMIT − API_MAX_OLD_SPACE_MB ≥ 3584MiB` を保ってください**
+  （ヒープの外 512 ＋ 子プロセス 3072）。これを割ると、ナレッジ集の取り込みが 2 件重なったときに
+  コンテナの中で OOM kill が起き、api 本体が止められることがあります。
+
+**worker（1536m ＝ ヒープ 512 ＋ ヒープの外 1024）**
+
+- worker は ExApp の実行と文字起こしのキューを、それぞれ 1 件ずつ処理します。
+- 文字起こしは音声（既定の上限 128MiB）をストレージから読み込み、whisper へ送ります。送るまでに音声の複製が
+  数個できるため、ヒープの外に数百 MiB を見込みます。ExApp の応答（`EXAPP_MAX_RESPONSE_BYTES` 既定 32MiB）も
+  同時に載りえます。この 2 つとコードの分で、ヒープの外を 1024MiB としています。
+
+**sdcpp（8g）**
+
+- 既定のイメージは CPU 専用のビルドで、起動の引数には重みや VAE を GPU へ置く指定がありません。
+  重みと計算用の領域は、すべてホストのメモリに載ります（GPU のメモリは使いません）。
+- 必要な量は「モデルの重み」＋「生成する画像の大きさに応じた計算用の領域」です。計算用の領域は画像の
+  画素数より速く増えます。既定モデル（SD1.5 `v1-5-pruned-emaonly.safetensors`）の本来の大きさである
+  512×512 が収まる値として 8g にしています（下の実測で 4628MiB）。
+- **1024×1024 は 8g では足りません**（実測で 11334MiB）。この大きさや、大きいモデル（SDXL など）を使うときは、
+  `SDCPP_MEM_LIMIT=14g` などに上げてください。画像生成が失敗し、そのときに sdcpp が再起動している
+  （`docker compose ps` の起動からの時間が戻っている）ときは、この上限に当たっている見込みが高いです。
+
+### 実測（2026-12-06）
+
+上限を付けずに動かし、各場面の最大の使用量を測った値です。CPU 24 コア・メモリ 62GB の機械（WSL2）で、
+cgroup の `memory.stat` の `anon`（プロセスが確保したメモリ）を 0.2 秒ごとに読みました。
+
+| 場面 | コンテナ | 最大（anon） | 既定の上限に対する割合 |
+|---|---|---|---|
+| 何もしていない | api / worker / sdcpp | 44MiB / 35MiB / 2956MiB | — |
+| チャットの添付（HTML 約 4.5MB × 5 件の要求を 2 本同時に） | api | 1002MiB | 22% |
+| ナレッジ集への投入（HTML 約 19MB を 2 件同時に。どちらも解析の子プロセスがメモリの上限で打ち切られた） | api | 2409MiB | 52% |
+| 文字起こし（WAV 約 118MB・約 1 時間） | worker | 624MiB | 41% |
+| 画像生成（SD1.5・512×512・20 ステップ） | sdcpp | 4628MiB | 56% |
+| 画像生成（SD1.5・1024×1024・10 ステップ） | sdcpp | 11334MiB | 138%（収まらない） |
+
+- ナレッジ集の行は、解析の子プロセス 2 件が同時に上限まで膨らんだ、最も重い場合に当たります。
+- 文字起こしでは、whisper（上限なし）も anon で最大 4524MiB を使いました。
+- 速さの違う機械でも、最大の量はほぼ入力の大きさで決まります。ただし、空きの少ない機械ではスワップに出た分が
+  数えられないため、少なめに出ます。
+
+### 自分の環境で測る
+
+普段の操作（大きめの添付、ナレッジ集への投入、文字起こし、画像生成）をしながら、各コンテナの `anon` を見て、
+それに余裕を足してください。
+
+```bash
+docker compose exec api sh -c 'grep "^anon " /sys/fs/cgroup/memory.stat'
+```
+
+`memory.current` と `memory.peak` には、モデルファイルを読んだときのページキャッシュも入ります（sdcpp では
+約 4GB）。ページキャッシュは上限に近づくと先に捨てられるので、上限を決めるときは `anon` を見ます。
+
+`mem_limit` だけを付けると、Docker はホストのスワップを同じ量まで使わせます。上限に近づくと止まる前に
+遅くなるのはこのためです。
+
+---
+
+## 14. 時間帯（`GENAI_TZ`）
+
+全部のコンテナの時間帯を 1 つの変数で決めます。既定は日本時間です。
+
+| 変数 | 渡す先 | 既定 | 説明 |
+|---|---|---|---|
+| `GENAI_TZ` | 全サービス（環境変数 `TZ` として） | `Asia/Tokyo` | コンテナの時間帯（IANA 名。例 `UTC`・`Asia/Tokyo`）。プロセスの時刻とログの時刻がこれで出ます。UTC に戻すなら `GENAI_TZ=UTC`。 |
+
+- **変数の名前を `TZ` にしていないのは、** compose の変数の埋め込みではシェルの環境変数が `.env` より優先されるためです。
+  名前が `TZ` だと、操作する人のシェルや CI の `TZ` が `.env` より勝って、黙って入ります。
+  `GENAI_TZ` もシェルに書けば `.env` より優先されるので、`.env` に書いた値が効かないときはシェルを確かめてください。
+- **IANA 名で書いてください。** `JST-9` のような POSIX の書き方は、Go（ollama・seaweedfs・mailpit・dozzle）と
+  Java（keycloak・elasticmq）が読めず、UTC として動きます。
+- **業務 DB（`postgres`）と `keycloak-db` のサーバの `timezone` は UTC に固定です（`GENAI_TZ` に従いません）。**
+  環境変数 `TZ`・`PGTZ` も UTC に固定しています。業務 DB の時間帯を変えると、api が書く日時の列がずれるためです
+  （2026-12-11 の確かめ）。サーバのログの時刻（`log_timezone`）だけが `GENAI_TZ` に従います。
+- 次の値も、書かなければ `GENAI_TZ` に従います。
+  - `LLM_BUDGET_TZ`（[§4](#使用量の記録と-cloud-の予算上限)）：予算の日と月の区切り。
+  - pg_cron の `cron.timezone`：ジョブの時刻の読み方。compose の postgres が渡します。
+- **api のログの `time` は、`TZ` の時差付き（例 `+09:00`）で出ます。** nginx のアクセスログの `time` も同じです。
+- **時間帯のデータ（`/usr/share/zoneinfo`）がイメージに無いサービス**には、一度きりのサービス `tzdata-init` が
+  nginx のイメージから写したデータ（ボリューム `tzdata`）を、読み取り専用でつなぎます。
+  対象は api・worker・migrate・echo-exapp・ollama・seaweedfs・seaweedfs-init・sdcpp・whisper・tei・tei-reranker です。
+  ホストの `/usr/share/zoneinfo` をつながないのは、Windows（Docker Desktop）や macOS でも同じに動かすためです。
+- **時間帯に従わないもの**
+  - tei・tei-reranker のログの時刻：`TZ` を渡しても UTC のまま出る見込みです（ログの部品が既定で UTC を使うため）。
+  - `docker logs -t`・`docker compose logs -t` の行頭の時刻：Docker が付ける UTC です。
+  - Dozzle の画面の時刻：見る人のブラウザの時間帯で出る見込みです。
+  - Code Interpreter（sandbox）の中で動くコード：NsJail の中には `TZ` を渡さないので UTC です。
+  - 画面（web）の時刻：見る人のブラウザの時間帯で出ます。
+- 変えた後の反映は `docker compose up -d` です。`TZ` が変わったコンテナは作り直されます
+  （[operations.md「時間帯（日本時間と UTC）」](operations.md#時間帯日本時間と-utc)）。

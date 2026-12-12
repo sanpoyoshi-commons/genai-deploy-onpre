@@ -1,0 +1,16 @@
+# genai-deploy-onpre — body size limit for the S3 endpoint (port 8443)
+#
+# nginx の entrypoint が .env の S3_UPLOAD_MAX_BYTES を envsubst で展開して
+# /var/lib/genai-nginx/s3-upload-limit.conf を生成し、default.conf の 8443 番の server が include する
+# （csp.conf と同じ流儀。conf.d は read-only マウントのため、生成物は書き込める場所に置く）。
+# 注：envsubst は明示した変数だけを展開するため、この説明文中の変数名は置換されない。
+#
+# 8443 番は、ブラウザが署名付き URL で SeaweedFS へ直接 PUT する経路。SeaweedFS 側には PUT 1 回あたりの
+# 大きさの上限が無いため、ここで本文の大きさを絞る。超えた PUT は SeaweedFS に届く前に 413 で断る。
+#
+# 既定は 134217728（128MiB）。この経路で上がるもののうち最大の、文字起こしの音声に合わせた値で、
+# api が音声を読むときの上限（TRANSCRIPTION_MAX_AUDIO_BYTES の既定）と同じ。ナレッジの文書（既定 20MiB）と
+# チャットの添付（文書 4.5MB・画像 2MB）はこの内側に収まる。api 側の上限を上げるときは、ここも一緒に上げる。
+#
+# 1 回あたりの大きさを絞るだけで、置けるファイルの数や合計は絞らない（ディスクの残りは別に見ておく）。
+client_max_body_size ${S3_UPLOAD_MAX_BYTES};

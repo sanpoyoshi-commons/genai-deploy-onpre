@@ -3,6 +3,7 @@
 # genai-deploy-onpre: 業務 DB 用 PostgreSQL 16 カスタムイメージ
 #   ベース  : pgvector/pgvector:0.8.7-pg16（PostgreSQL 16.x + pgvector 0.8.7 同梱）
 #   追加    : pg_bigm（2-gram 全文検索）をソースからビルドして導入
+#             pg_cron（DB 内のジョブ実行。期限を過ぎた行の削除に使う）をソースからビルドして導入
 # 用途      : ハイブリッド検索基盤（pgvector + pg_bigm + RRF）。
 #             本イメージは「拡張が使える状態」までを担う（インフラ層）。
 #             RRF クエリ実装・チューニング（similarity_limit 等）は api/アプリ層が担う。
@@ -28,7 +29,13 @@ FROM ${PGVECTOR_IMAGE}
 ARG PG_BIGM_VERSION=v1.2-20250903
 ARG PG_BIGM_REPO=https://github.com/pgbigm/pg_bigm.git
 
-# pg_bigm を PGXS でビルド・インストールし、ビルド依存は同一レイヤで除去（イメージ肥大化回避）。
+# pg_cron バージョン（v1.6.8、2026-09-08、PostgreSQL License、PostgreSQL 16 は v1.6.0 から対応）。
+# GitHub のタグで固定（タグ v1.6.8 の commit は 5cedfa472ccc83567aa23ec645925ed8489a7797）。
+# shared_preload_libraries で読み込む必要があるため、compose の postgres の command で指定する。
+ARG PG_CRON_VERSION=v1.6.8
+ARG PG_CRON_REPO=https://github.com/citusdata/pg_cron.git
+
+# pg_bigm と pg_cron を PGXS でビルド・インストールし、ビルド依存は同一レイヤで除去（イメージ肥大化回避）。
 RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends \
@@ -42,11 +49,19 @@ RUN set -eux; \
     make USE_PGXS=1 install; \
     cd /; \
     rm -rf /tmp/pg_bigm; \
+    git clone --depth 1 --branch "${PG_CRON_VERSION}" "${PG_CRON_REPO}" /tmp/pg_cron; \
+    cd /tmp/pg_cron; \
+    make; \
+    make install; \
+    cd /; \
+    rm -rf /tmp/pg_cron; \
     apt-get purge -y --auto-remove build-essential postgresql-server-dev-16 git; \
     rm -rf /var/lib/apt/lists/*
 
 # 拡張の有効化は initdb スクリプト（postgres/initdb/）で実施（compose でマウント）。
 # pg_bigm は shared_preload_libraries 不要（CREATE EXTENSION のみで利用可能）。
+# pg_cron は shared_preload_libraries が必要（compose の command で指定）。拡張とジョブは
+# compose の postgres-cron-init が作る（postgres/cron/）。
 
 # HEALTHCHECK（CKV_DOCKER_2 / trivy DS-0026）。compose 側 healthcheck と同一判定（pg_isready）を
 # イメージにも内蔵し、単体 `docker run` でも liveness を持たせる。env は実行時に compose が注入する。

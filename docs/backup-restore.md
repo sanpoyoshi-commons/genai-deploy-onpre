@@ -224,9 +224,9 @@ Docker Hub からの削除に備える）。
 docker save -o /var/backups/genai/postgres-pg16.16.tar \
   postgres:16.16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
 
-# 業務 DB のカスタムイメージ（pgvector + pg_bigm）も同様に退避できる
+# 業務 DB のカスタムイメージ（pgvector + pg_bigm + pg_cron）も同様に退避できる
 docker save -o /var/backups/genai/genai-postgres-pg16.tar \
-  genai-postgres-onpre:pg16-pgvector0.8.7-pgbigm1.2
+  genai-postgres-onpre:pg16-pgvector0.8.7-pgbigm1.2-pgcron1.6.8
 ```
 
 #### SeaweedFS のバージョン跨ぎ（minor）と切戻し

@@ -4,6 +4,118 @@
 （同梱 OSS イメージの実バージョンは `docker-compose.yml` が単一の真実）。
 既存環境への反映手順は [docs/operations.md「更新（最新コードに追従する）」](docs/operations.md#更新最新コードに追従する) を参照してください。
 
+## 2026-12-12
+
+### Security
+
+以下は `genai-ai-api-onpre`・`genai-web-onpre`・`genai-workflow-runner` の変更を含みます。本リポジトリとあわせて更新してください。
+
+- **Mailpit の Web UI と REST API に Basic 認証を付けました** — ユーザーは `admin`、パスワードは `secrets/mailpit_ui_password` の中身です。**すでに動いている環境は、更新の前に `./scripts/gen-secrets.sh` を一度実行してください**（既存の秘密値はそのまま残ります）。認証ファイル `secrets/mailpit_ui_auth` が無いと Mailpit は起動しません。詳しくは [docs/operations.md「メール送信（Mailpit と本番 SMTP）」](docs/operations.md#メール送信mailpit-と本番-smtp)
+- **管理の画面（Keycloak の直通・Mailpit・Dozzle）のポートを、新しい `MGMT_BIND`（既定 `127.0.0.1`）で bind するようにしました** — `HTTP_BIND` を LAN のアドレスにしても、動くのは nginx（80/443/8443）だけになります。別の機械から管理の画面を開くときは、SSH のポート転送を使ってください
+- **nginx の `/api/` に、流量と同時接続の上限を付けました** — 利用者ごとに毎秒 10 件（瞬間 60 件）・同時 8 接続、IP ごとに毎秒 50 件（瞬間 300 件）・同時 64 接続で、生成の要求（チャット・画像・RAG の回答・判定・コード実行・AI アプリの呼び出しなど）は利用者ごとに同時 3 件までです。超えると 429 を返します。`/api/` の本文の上限は 48MB（api の `API_JSON_BODY_LIMIT` と同じ）になりました。詳しくは [docs/operations.md「API の要求の上限（レート制限と本文の大きさ）」](docs/operations.md#api-の要求の上限レート制限と本文の大きさ)
+- **署名付き URL でのアップロード（8443）の 1 回あたりの大きさを、`S3_UPLOAD_MAX_BYTES`（既定 128MiB）までにしました** — 空・0・単位付き・数でない値は既定に戻ります
+- **api・worker・sdcpp にメモリの上限を付けました** — 既定は api 4608MB（`API_MEM_LIMIT`）・worker 1536MB（`WORKER_MEM_LIMIT`）・sdcpp 8GB（`SDCPP_MEM_LIMIT`）です。sdcpp で 1024×1024 以上の画像や大きいモデルを使うときは `SDCPP_MEM_LIMIT` を上げてください。決め方と実測は [docs/env-reference.md](docs/env-reference.md) の「メモリの上限」の節にあります
+- **同梱のイメージを更新しました** — Dozzle v11.6.0（[GHSA-xj58-3p3q-g3j8](https://github.com/advisories/GHSA-xj58-3p3q-g3j8)・[GHSA-9cxj-2h3q-79m4](https://github.com/advisories/GHSA-9cxj-2h3q-79m4)）、Ollama 0.40.21（[GO-2026-6859](https://pkg.go.dev/vuln/GO-2026-6859)・[GO-2026-6860](https://pkg.go.dev/vuln/GO-2026-6860)・[GO-2026-6866](https://pkg.go.dev/vuln/GO-2026-6866)）、Mailpit v1.34.1、SeaweedFS 4.56、Text Embeddings Inference cpu-1.10.1 です。Ollama の OpenAI 互換の API は、`temperature`・`top_p` を送らないとき、1.0 ではなくモデル自身の既定値を使うようになっています
+- **api（`genai-ai-api-onpre`）**
+  - **添付とナレッジの文書（PDF・HTML・docx・xlsx）を、別のプロセスで、時間とメモリの上限つきで読むようにしました** — 1 つの api で同時に読むのは 2 件までです。展開すると大きくなりすぎる文書や、行と列が多すぎる表は、「大きすぎる」として読みません
+  - **ストレージから読む前に大きさを確かめるようにしました** — ナレッジの元の文書は `KNOWLEDGE_MAX_BYTES`、文字起こしの音声は新しい `TRANSCRIPTION_MAX_AUDIO_BYTES`（既定 128MiB）を超えると処理しません
+  - **チャットの発言の書き込みに上限を付けました** — 1 回 25 件まで・1 件 1MiB まで・1 つのチャットに 1,000 件までで、超えると 400 を返します。発言の一覧の取得はページ分けに対応しました（上限の内のチャットは今までどおり全件が返ります）
+  - **法令 RAG の質問は 2,000 字まで、画像生成の `initImage`・`maskImage` は PNG か JPEG で大きさの上限の内のものだけを受け付けます** — 超えたものは 400 を返します。旧来の `POST /rag/documents` にも `KNOWLEDGE_MAX_CHARS`・`KNOWLEDGE_MAX_CHUNKS` が効くようになりました
+  - **トークンの無い `/api` の要求は、本文を読まずに 401 を返します。利用者が接続を切ったら、LLM と画像生成の処理も止めます**
+  - **AI アプリの応答を、`EXAPP_HTTP_TIMEOUT_MS` の 1 つの締切（本文の読み込みを含む）と `EXAPP_MAX_RESPONSE_BYTES`（既定 32MiB）で区切るようにしました** — 成果物が 20 件を超える応答はエラーにします。受け取りの回数が `EXAPP_MAX_RECEIVE_COUNT`（既定 720）を超えたジョブは、呼び出しを繰り返さずに終えます。実行中に履歴を消したジョブも、キューに残らずに終わります
+  - **メールで利用者を探すとき、メールが完全に一致する利用者（大文字と小文字は区別しない）だけを採るようにしました** — 一致しない・複数が一致するときは、知らない利用者と同じく 404 を返します
+  - **チームの管理者の権限を、そのチームでの管理者の設定だけで決めるようにしました** — 別のチームでの操作で、realm の `TeamAdmin` グループが外れることもなくなりました
+  - **AI アプリの実行の履歴の一覧は、ストレージに移した入力を読まなくなりました** — 入力は 1 件ずつの取得で読みます（web は、履歴の入力を開いたときと「会話を続ける」のときに読みます）
+- **web（`genai-web-onpre`）**
+  - **URL のクエリから、チャットと翻訳を自動では送らないようにしました** — クエリの値は入力欄に入るだけで、送るのは利用者の操作の後です
+  - **AI アプリの「会話を続ける」の受け渡しを、同じアプリ・同じブラウザのセッションに限り、サインアウトで消すようにしました**
+  - **API の経路に埋め込む値を符号化し、`.`・`..`・`#`・`\` の区切りを含む経路は送らないようにしました**
+  - **図（mermaid）のラベルを、HTML ではなく SVG の文字で描くようにしました** — 図の中の指定で HTML のラベルに戻すこともできません
+- **`genai-workflow-runner`（0.4.0）**
+  - **`gwr serve` は、`GWR_API_KEY` が無いか空のとき、ループバック以外のアドレスで待ち受けるのを拒みます** — ループバックではキーなしで今までどおり動きます。キーは本文を読む前に確かめ、本文は `GWR_MAX_BODY_BYTES`（既定 32MiB）まで（超えると 413）です。同梱の `deploy/gwr-onpre.compose.yml` も、`GWR_API_KEY` が無いと起動しません
+  - **`/invoke` に締切と同時実行の上限を付けました** — 既定は 25 秒（`GWR_INVOKE_TIMEOUT`。超えると `RUN_DEADLINE_EXCEEDED`）と同時 8 件（`GWR_MAX_CONCURRENT_INVOKES`。超えると 503）です。長くかかるフローは `Idempotency-Key` を付けて呼ぶと、202 と `status_url` が返ります
+  - **委譲先が返す `status_url` は、`endpoint` と同じオリジン（または相対パス）のものだけを問い合わせます** — 違うときは何も送らず `ENDPOINT_STATUS_URL_FOREIGN` で止まります
+  - **入力の値を、宣言した `type` と `items` で照らすようにしました** — 型が合わない値は `INVALID_TYPE`、選択肢に無い値は `NOT_IN_ITEMS`、真偽値・NaN・Inf の数は `NOT_NUMERIC` で拒みます
+  - **実行の締切と手順の数の上限、xlsx の形の上限（列 1,000・セル 2,000,000。`XLSX_TOO_LARGE`）、CEL の関数の許可リストの判定、参照の長さの上限（2,048 字）を足しました** — ノードの想定外の例外は `NODE_FAILED` などの理由のコードで返ります
+
+### Changed
+
+- **全部のコンテナの時間帯を `GENAI_TZ` 1 つで決めるようにしました。既定は日本時間（`Asia/Tokyo`）です** — 各サービスに環境変数 `TZ` として渡り、プロセスの時刻とログの時刻（api のログの `time`・nginx のアクセスログなど）が `+09:00` で出ます。UTC に戻すには `.env` に `GENAI_TZ=UTC` と書きます。詳しくは [docs/operations.md「時間帯（日本時間と UTC）」](docs/operations.md#時間帯日本時間と-utc)
+- **業務 DB と `keycloak-db` のサーバの `timezone` は UTC に固定しました** — compose が `timezone=UTC` と `TZ`・`PGTZ`=UTC を明示します。DB のログの時刻（`log_timezone`）だけが `GENAI_TZ` に従います。DB の中の日時のデータは変わりません
+- **`LLM_BUDGET_TZ` と pg_cron の `cron.timezone` が、書かなければ `GENAI_TZ` に従うようになりました** — 既定はどちらも今までどおり `Asia/Tokyo` です
+- **一度きりのサービス `tzdata-init` とボリューム `tzdata` を足しました** — 時間帯のデータが入っていないイメージ（api・worker・ollama・seaweedfs など）に、nginx のイメージから写したデータを読み取り専用でつなぎます
+- 更新すると、`docker compose up -d` で全部のコンテナが一度作り直されます（データのボリュームはそのまま）
+
+## 2026-12-11
+
+### Changed
+
+- **期限を過ぎたチャットと LLM の使用量の記録を、DB の中のジョブ（pg_cron v1.6.8）で消すようにしました** — 業務 DB のイメージに pg_cron を入れ、新しい初期化サービス `postgres-cron-init` がジョブを作ります（`postgres/cron/ttl-jobs.sql`）。チャット（`chats`。発言の `messages` は一緒に消える）は 5 分ごとに最大 100 件、使用量の記録（`llm_usage`）は 5 分ごとに最大 10,000 行を消します。システムプロンプト（`system_contexts`）と、期限の無い行は消しません。詳しくは [docs/operations.md「期限を過ぎたデータの削除」](docs/operations.md#期限を過ぎたデータの削除pg_cron)
+- **業務 DB のイメージのタグが `genai-postgres-onpre:pg16-pgvector0.8.7-pgbigm1.2-pgcron1.6.8` になりました** — postgres の起動時に pg_cron を読み込むため、compose の postgres に `command` を足しました。ジョブの時刻は日本時間（`cron.timezone=Asia/Tokyo`）です
+- **`LLM_USAGE_CLEANUP_INTERVAL_MS` を削除しました** — 使用量の記録の削除は worker から DB のジョブに移りました。`.env` に書いてあっても使われません（消して構いません）
+- **`LLM_BUDGET_TZ` の既定を `UTC` から `Asia/Tokyo`（日本時間）に変えました** — 更新すると、cloud の予算の日と月の区切りと、使用量の画面の日付が日本時間で切られます。`.env` に `LLM_BUDGET_TZ=UTC` と書いてある場合は、その値のまま動きます（`.env.example` から作った `.env` には `UTC` が入っています。日本時間にするなら書き換えるか消してください）
+
+以下は `genai-ai-api-onpre` の変更とあわせて入れてください（api 側で worker の使用量の削除がなくなり、チャットの期限が発言のたびに延びるようになります）。
+
+**すでに動いている環境**は、postgres の作り直し（再起動）が要ります。作り直す前に業務 DB のバックアップを取ってください。
+
+```bash
+docker compose build postgres
+docker compose up -d postgres   # pg_cron を読み込ませる
+docker compose up -d            # migrate の後に postgres-cron-init がジョブを作る
+docker compose exec nginx nginx -s reload
+```
+
+secrets オーバーレイ運用なら、build / up とも 2 ファイル指定（`-f docker-compose.yml -f docker-compose.secrets.yml`）にします。
+
+### Added
+
+- `LICENSES-THIRD-PARTY/pg_cron_PostgreSQL-License.txt`（pg_cron v1.6.8 の LICENSE、PostgreSQL License）
+
+## 2026-12-06
+
+### Security
+
+- **realm でメールの確認（Verify email）を有効にしました** — これまでは、利用者がアカウント画面で自分のメールを、まだ使われていない他人のアドレスへ確認なしで変えられ、そのアドレスでチームに追加されると別人のアカウントが入りえました。有効にすると、新しいアドレスのリンクを踏むまでメールは変わりません
+- **api に `KEYCLOAK_ADMIN_REQUIRE_EMAIL_VERIFIED` を渡せるようにしました（既定 `false`）** — `true` にすると、チーム作成・メンバー追加でメールの確認が済んだ利用者だけを採用します
+- **`scripts/create-user.mjs` は、招待なし（`SEND_INVITE=0`）で作る利用者を確認済みにします** — 招待ありは従来どおり、招待リンクで本人が確認します
+
+**既存の環境**は realm に自動では反映されません。[docs/operations.md「メールの確認を必須にする」](docs/operations.md#メールの確認を必須にする) の順番（realm を有効にする → 既存の利用者をそろえる → api で必須にする）で反映してください。順番を逆にすると、正しい利用者もチームに追加できなくなります。
+
+### Changed
+
+以下は `genai-ai-api-onpre` と `genai-web-onpre` の変更を含みます。本リポジトリとあわせて更新してください（手順は下）。
+
+- **インターネット上の AI アプリ（公開の https の宛先）は、許可リスト `EXAPP_INVOKABLE_HOSTNAMES` に書いたホスト名だけを登録・呼び出しできるようになりました** — 既定は空で、公開の宛先はすべて拒否します。書き方と、共有のドメインを `*.` でまとめて許可しない注意は [docs/env-reference.md「公開の宛先の許可リスト」](docs/env-reference.md#公開の宛先の許可リストexapp_invokable_hostnames) を参照してください。ローカルの AI アプリ（コンテナ名・localhost・プライベートのアドレス）は従来どおり `EXAPP_ALLOW_PRIVATE_ENDPOINTS` と `EXAPP_ENDPOINT_ALLOWLIST` で許可します
+- **api にも AI アプリの宛先の設定（`EXAPP_ALLOW_PRIVATE_ENDPOINTS`・`EXAPP_ENDPOINT_ALLOWLIST`・`EXAPP_INVOKABLE_HOSTNAMES`）を渡すようにしました** — api が登録・更新・複製の時にも宛先を検査するようになったためです。これまでは worker にだけ渡していたので、新しい api では、ローカルの AI アプリの登録が 400 で止まります。worker と同じ値が使われます
+
+### Added
+
+- **LLM の使用量の記録と、使用量の画面（「使用量」・`/usage`）** — 呼び出しごとにモデル・用途・トークン数・推計の費用を記録し、利用者は自分の分を日別・モデル別・用途別に見られます。プロンプトと出力の本文は記録しません。記録は 364 日で worker が消します（間隔は `LLM_USAGE_CLEANUP_INTERVAL_MS`）
+- **cloud のモデル（`openai`・`anthropic`・`gemini`・`bedrock`）の価格表と予算の上限** — `LLM_PRICING_JSON`・`LLM_BUDGET_USD_DAILY`・`LLM_BUDGET_USD_MONTHLY`・`LLM_BUDGET_TZ` を api に渡せるようにしました。**cloud のモデルを使っている場合、価格表に無いモデルは呼ばずに止まります（503）。** 上限は全利用者の合計で数えるソフトな上限です。ローカルのモデルだけなら設定は要りません。詳しくは [docs/env-reference.md「使用量の記録と cloud の予算上限」](docs/env-reference.md#使用量の記録と-cloud-の予算上限)
+
+### 更新手順（AI アプリの宛先と使用量）
+
+1. `.env` に足す値を確かめます（`.env.example` の該当の行を参照）。
+   - ローカルの AI アプリを使っている場合：`EXAPP_ALLOW_PRIVATE_ENDPOINTS` と `EXAPP_ENDPOINT_ALLOWLIST` は今の値のままで、api にも渡ります
+   - インターネット上の AI アプリを使っている場合：`EXAPP_INVOKABLE_HOSTNAMES` にそのホスト名を書きます
+   - cloud のモデルを使っている場合：`LLM_PRICING_JSON` に使うモデルの価格を書きます。必要なら `LLM_BUDGET_USD_DAILY`・`LLM_BUDGET_USD_MONTHLY`・`LLM_BUDGET_TZ` も
+2. 更新して作り直します。DB のマイグレーション（`20261206000000_llm_usage`）は、`up` の時に migrate が当てます。
+
+```bash
+./scripts/backup.sh full   # 前の版へ戻すときのため
+git pull
+git -C ../genai-ai-api-onpre pull
+git -C ../genai-web-onpre pull
+./scripts/build-web.sh     # 使用量の画面を含む web をビルドし直す
+docker compose build       # api / migrate のイメージを作り直す
+docker compose up -d       # migrate がマイグレーションを当て、api と worker が作り直されます
+docker compose exec nginx nginx -s reload   # api を作り直したので nginx を読み直す
+```
+
+- 価格表・予算・時間帯の値が読めないと、api は起動しません。`docker compose logs api` に変数名が出ます
+- `COMPOSE_PROFILES` を `.env` に書かずにコマンドの前に付けて起動している場合は、`build`・`up` にも同じ値を付けてください。secrets オーバーレイ運用なら 2 ファイル指定にします
+
 ## 2026-12-05
 
 `genai-web-onpre` の変更も含みます。本リポジトリを更新するときは、web もあわせて更新してください（手順は下）。

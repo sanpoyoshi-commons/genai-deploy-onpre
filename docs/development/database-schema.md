@@ -19,7 +19,7 @@
 - マスタ系は正規化、履歴・スナップショット系は非正規化を維持
 - ID は `TEXT`（アプリ層で UUID を生成して挿入）。将来のデータ移行性を考慮し DB 自動採番にしない
 - 認証は `user_id TEXT` で抽象化（Keycloak の `sub` を受ける）
-- TTL は `expire_at` カラム + 定期削除で実現
+- TTL は `expire_at` カラム + 定期削除で実現。削除は業務 DB の pg_cron のジョブが行う（`postgres/cron/ttl-jobs.sql`。対象は `chats`〔`messages` は連鎖〕と `llm_usage`。`system_contexts` は期限で消さない）
 - 大容量データ（base64 / 閾値超）は SeaweedFS に退避し、URL を保持
 
 ### 認可 2 層

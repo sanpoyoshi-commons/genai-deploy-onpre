@@ -35,6 +35,18 @@ x-logging: &default-logging
     max-file: '3'
 
 # ============================================================================
+# 時間帯（全コンテナの TZ）
+#   GENAI_TZ（IANA 名。既定 Asia/Tokyo）を各サービスの環境変数 TZ に渡す。UTC に戻すなら GENAI_TZ=UTC。
+#   変数の名前を TZ にしないのは、compose の変数の埋め込みではシェルの環境変数が .env より優先され、
+#   操作する人のシェルの TZ が黙って入るのを避けるため。
+#   業務 DB と keycloak-db のサーバの timezone（と TZ・PGTZ）は UTC に固定し、ログの時刻（log_timezone）
+#   だけを GENAI_TZ に合わせる（各サービスの注を参照）。
+#   サービスを足すときは environment に `<<: *tz-env`（environment が無ければ `environment: *tz-env`）を入れる。
+# ============================================================================
+x-tz-env: &tz-env
+  TZ: ${GENAI_TZ:-Asia/Tokyo}
+
+# ============================================================================
 # サービス定義
 # ============================================================================
 services:
@@ -44,15 +56,43 @@ services:
   # 業務 DB ＋ ベクトル検索（pgvector 同梱）。DynamoDB / Knowledge Base 代替。
   # pg_bigm（全文検索拡張）は postgres/Dockerfile のカスタムビルドで導入済み。
   # 拡張有効化は postgres/initdb/01-extensions.sql（CREATE EXTENSION vector / pg_bigm）。
+  # pg_cron（期限を過ぎた行を消すジョブ）も同じイメージに入れ、拡張とジョブは postgres-cron-init が作る。
   postgres:
-    # pgvector 0.8.7 + pg_bigm v1.2-20250903 のカスタムイメージ。
+    # pgvector 0.8.7 + pg_bigm v1.2-20250903 + pg_cron v1.6.8 のカスタムイメージ。
     # ベースイメージ digest は postgres/Dockerfile 内で固定。初回は build が必要：
     #   docker compose build postgres
     build:
       context: ./postgres
       dockerfile: Dockerfile
-    image: genai-postgres-onpre:pg16-pgvector0.8.7-pgbigm1.2
+    image: genai-postgres-onpre:pg16-pgvector0.8.7-pgbigm1.2-pgcron1.6.8
+    # pg_cron は起動時に読み込む必要がある（設定を変えたら postgres の作り直しが要る）。
+    # cron.database_name：ジョブを置く DB＝業務 DB。
+    # cron.use_background_workers=on：ジョブを DB 内のバックグラウンドワーカーで走らせる
+    #   （localhost へのパスワード付きの接続を使わない）。ワーカーの枠を max_worker_processes で広げる。
+    # cron.timezone：ジョブの時刻（cron の式）を GENAI_TZ（既定 Asia/Tokyo）で読む（pg_cron の既定は GMT）。
+    # timezone=UTC：サーバの timezone（と TZ・PGTZ）は UTC に固定する。変えると api が書く日時の列がずれる
+    #   （2026-12-11 の確かめ）。既存のボリュームの postgresql.conf の値（initdb の時の値）によらず、ここで決める。
+    # log_timezone：サーバのログの時刻だけを GENAI_TZ に合わせる（日時の列には影響しない）。
+    command:
+      - postgres
+      - -c
+      - shared_preload_libraries=pg_cron
+      - -c
+      - cron.database_name=${POSTGRES_DB:-genai}
+      - -c
+      - cron.use_background_workers=on
+      - -c
+      - max_worker_processes=20
+      - -c
+      - cron.timezone=${GENAI_TZ:-Asia/Tokyo}
+      - -c
+      - timezone=UTC
+      - -c
+      - log_timezone=${GENAI_TZ:-Asia/Tokyo}
     environment:
+      # GENAI_TZ に従わせず UTC に固定する（上の timezone=UTC の注）。PGTZ はコンテナの中の psql などの既定。
+      TZ: UTC
+      PGTZ: UTC
       POSTGRES_DB: ${POSTGRES_DB:-genai}
       POSTGRES_USER: ${POSTGRES_USER:-genai}
       # 既定は .env 方式。docker-compose.secrets.yml オーバーレイ使用時は
@@ -76,7 +116,12 @@ services:
   # Keycloak 専用 DB（公式推奨の分離）。
   keycloak-db:
     image: postgres:16.16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+    # 業務 DB と同じく、サーバの timezone（と TZ・PGTZ）は UTC に固定し、ログの時刻だけを GENAI_TZ に合わせる
+    # （Keycloak が書く日時の列への影響を避けるため、DB の時間帯は変えない）。
+    command: ['postgres', '-c', 'timezone=UTC', '-c', 'log_timezone=${GENAI_TZ:-Asia/Tokyo}']
     environment:
+      TZ: UTC
+      PGTZ: UTC
       POSTGRES_DB: keycloak
       POSTGRES_USER: keycloak
       # 既定 .env 方式。secrets オーバーレイ時は POSTGRES_PASSWORD_FILE が上書き。
@@ -100,6 +145,8 @@ services:
     image: quay.io/keycloak/keycloak:26.8.2-3@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3
     command: ['start', '--optimized=false', '--http-enabled=true', '--hostname-strict=false', '--proxy-headers=xforwarded', '--health-enabled=true', '--import-realm']
     environment:
+      # TZ（Java の既定の時間帯。ログの時刻もこれで出る）。
+      <<: *tz-env
       KC_DB: postgres
       KC_DB_URL_HOST: keycloak-db
       KC_DB_URL_DATABASE: keycloak
@@ -114,7 +161,8 @@ services:
       JAVA_OPTS_APPEND: '-XX:-UseBASE64Intrinsics'
     ports:
       # dev 用：管理コンソールを localhost のみに公開（LAN 非公開）。本番は nginx 経由。
-      - '${HTTP_BIND:-127.0.0.1}:${KEYCLOAK_HTTP_PORT:-8088}:8080'
+      # 管理系の bind は MGMT_BIND（HTTP_BIND とは別）。HTTP_BIND を LAN IP にしても、ここは localhost に留まる。
+      - '${MGMT_BIND:-127.0.0.1}:${KEYCLOAK_HTTP_PORT:-8088}:8080'
     volumes:
       # 宣言的 realm import。genai-realm-realm.json を起動時 import（--import-realm）。
       # 実体は gen-secrets.sh がテンプレ（keycloak/import/genai-realm-realm.template.json）から
@@ -136,19 +184,41 @@ services:
     restart: unless-stopped
     logging: *default-logging
 
+  # 時間帯のデータ（/usr/share/zoneinfo）を名前付きのボリューム tzdata へ写す（一回限り）。
+  # TZ（GENAI_TZ）を読むのに時間帯のデータが要るのに、イメージに入っていないサービス（ollama・seaweedfs・
+  # node の alpine のイメージなど）が、このボリュームを /usr/share/zoneinfo に読み取り専用でつなぐ。
+  # ホストの /usr/share/zoneinfo をつながないのは、Windows（Docker Desktop）や macOS でも同じに動かすため。
+  # 既存スタックの nginx alpine（tzdata 入り・digest 固定）を流用する（新規のイメージを増やさない）。
+  # `docker compose up -d` のたびに上書きで写し直す（nginx のイメージを上げると、データもその版になる）。
+  tzdata-init:
+    image: nginx:1.30.8-alpine3.24@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3
+    entrypoint: ['/bin/sh', '-c']
+    command: ['cp -a /usr/share/zoneinfo/. /tzdata/']
+    environment: *tz-env
+    volumes:
+      - tzdata:/tzdata
+    network_mode: none
+    restart: 'no'
+    logging: *default-logging
+
   # オブジェクトストレージ（S3 互換、MinIO 代替）。at-rest 暗号化 ON。
+  # 版を上げるときの確認：api は、SeaweedFS が `.`・`..` を含むキー（パスの要素）を拒否する挙動に頼っている
+  # 箇所がある（キーの検査）。新しい版でもその挙動が続いているかを確かめてから上げる。
   seaweedfs:
-    image: chrislusf/seaweedfs:4.55@sha256:7ca46aeae2f223b37e5d91593c17ab37738eec6df6ab69b48a0487f7643342b9
+    image: chrislusf/seaweedfs:4.56@sha256:01e431db4f26c46be5c9a038e52931e7a067066b4d1fa3cbf08f720481f8466d
     # -s3.config で S3 認証を有効化。creds の実体は gen-secrets.sh がテンプレ
     # （seaweedfs/s3.config.template.json）から secrets/s3.config.json として生成し本サービスに mount する
     # （秘密値の git 焼付回避）。本番は creds をローテーションして上書き。
     # -master.telemetry=false：4.41 以降、master は匿名のクラスタ統計（版・OS・サーバ数・volume 数・
     #   ディスク量）を https://telemetry.seaweedfs.com/api/collect へ 1 日 1 回送る既定に変わった
     #   （送信は保存量が 10 GiB を超えてから）。閉じた環境で動かす前提のため明示的に切る。
+    environment: *tz-env
     command: ['server', '-dir=/data', '-master.telemetry=false', '-s3', '-s3.port=8333', '-s3.config=/etc/seaweed/s3.config.json', '-s3.encryptVolumeData', '-filer.encryptVolumeData']
     volumes:
       - seaweedfs_data:/data
       - ./secrets/s3.config.json:/etc/seaweed/s3.config.json:ro
+      # 時間帯のデータ（イメージに無い。tzdata-init が写す）。
+      - tzdata:/usr/share/zoneinfo:ro
       # security.toml の jwt.filer_signing.key。filer の IAM gRPC（CreateUser / PutPolicy /
       #   CreateAccessKey 等）と S3 の IAM キャッシュ gRPC を admin Bearer 必須にする。鍵が空だと
       #   上流の認証検査は何もしないため、GHSA-5fx4-c9qp-36jc と CVE-2026-72920 は 4.47 へ上げる
@@ -161,6 +231,9 @@ services:
         read_only: true
         bind:
           create_host_path: false
+    depends_on:
+      tzdata-init:
+        condition: service_completed_successfully
     networks:
       - genai_internal
     healthcheck:
@@ -178,10 +251,15 @@ services:
   # seaweedfs image を流用（追加 image 不要）。バケット名は api の *_BUCKET_NAME と一致させる。
   # 既存環境でも `docker compose up -d` で init が再実行され、足りないバケットだけが足される。
   seaweedfs-init:
-    image: chrislusf/seaweedfs:4.55@sha256:7ca46aeae2f223b37e5d91593c17ab37738eec6df6ab69b48a0487f7643342b9
+    image: chrislusf/seaweedfs:4.56@sha256:01e431db4f26c46be5c9a038e52931e7a067066b4d1fa3cbf08f720481f8466d
+    environment: *tz-env
+    volumes:
+      - tzdata:/usr/share/zoneinfo:ro
     depends_on:
       seaweedfs:
         condition: service_healthy
+      tzdata-init:
+        condition: service_completed_successfully
     entrypoint: ['/bin/sh', '-c']
     command:
       - |
@@ -211,6 +289,7 @@ services:
       target: migrate
     image: genai-ai-api-onpre:migrate
     environment:
+      <<: *tz-env
       POSTGRES_USER: ${POSTGRES_USER:-genai}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB:-genai}
@@ -221,9 +300,49 @@ services:
       - |
         export DATABASE_URL="postgresql://$${POSTGRES_USER}:$$(node -e 'process.stdout.write(encodeURIComponent(process.env.POSTGRES_PASSWORD || ""))')@postgres:5432/$${POSTGRES_DB}"
         exec npx prisma migrate deploy
+    volumes:
+      # 時間帯のデータ（node の alpine のイメージに無い。tzdata-init が写す）。
+      - tzdata:/usr/share/zoneinfo:ro
     depends_on:
       postgres:
         condition: service_healthy
+      tzdata-init:
+        condition: service_completed_successfully
+    networks:
+      - genai_internal
+    restart: 'no'
+    logging: *default-logging
+
+  # 期限を過ぎた行を消す pg_cron のジョブを作る（一回限り）。migrate の後に走る＝表があってから作る。
+  # postgres/cron/ttl-jobs.sql を流す。拡張は CREATE EXTENSION IF NOT EXISTS、ジョブは名前付きの
+  # cron.schedule（同じ名前は上書き）なので、何度走らせても重複しない。`docker compose up -d` のたびに走る。
+  # 業務 DB と同じイメージの psql を使う（追加のイメージは要らない）。
+  # パスワードは PGPASSWORD で渡す（値は表示しない）。secrets 方式では docker-compose.secrets.yml が上書きする。
+  postgres-cron-init:
+    # postgres と同じ build（同じタグ。ビルドのキャッシュが効くので二重には作られない）。
+    # build を書かないと、イメージが手元に無い時に compose がレジストリから取りに行って失敗する。
+    build:
+      context: ./postgres
+      dockerfile: Dockerfile
+    image: genai-postgres-onpre:pg16-pgvector0.8.7-pgbigm1.2-pgcron1.6.8
+    # イメージ内蔵の HEALTHCHECK（pg_isready）は DB 本体向け。一回限りの psql には使わない。
+    healthcheck:
+      disable: true
+    environment:
+      <<: *tz-env
+      PGHOST: postgres
+      PGPORT: '5432'
+      PGUSER: ${POSTGRES_USER:-genai}
+      PGDATABASE: ${POSTGRES_DB:-genai}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-}
+    volumes:
+      - ./postgres/cron:/cron:ro
+    entrypoint: ['/bin/sh', '-c']
+    command:
+      - exec psql -v ON_ERROR_STOP=1 -f /cron/ttl-jobs.sql
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
     networks:
       - genai_internal
     restart: 'no'
@@ -236,9 +355,20 @@ services:
       context: ../genai-ai-api-onpre
       dockerfile: Dockerfile
     image: genai-ai-api-onpre:m1-4
+    # メモリの上限（多層防御）。api が使い切っても、ほかのコンテナを巻き込まずに api だけが止まる
+    # （restart: unless-stopped で戻る）。既定 4608m の内訳（決め方は docs/env-reference.md §13）：
+    #   本体 1536MiB（ヒープ API_MAX_OLD_SPACE_MB 1024 ＋ ヒープの外 512：本文 48MB の Buffer・コード）
+    #   ＋ 文書の解析の子プロセス 2 件 × 1536MiB（ナレッジ取り込みのヒープ 1024 ＋ api が見張る RSS の余裕 512）。
+    # 子プロセスもこの上限の中で数える。上げ下げしたら API_MAX_OLD_SPACE_MB との差を 3584MiB 以上に保つ。
+    mem_limit: ${API_MEM_LIMIT:-4608m}
     environment:
+      <<: *tz-env
       NODE_ENV: production
       LOG_LEVEL: ${LOG_LEVEL:-info}
+      # 本体の V8 ヒープの上限（MiB）。ヒープが膨らんだときは mem_limit より先にこちらに当たり、
+      # OOM kill ではなく "heap out of memory" のログを残して落ちる。文書の解析の子プロセスには引き継がれない
+      # （子は環境変数を受け取らず、自分の上限で動く）。
+      NODE_OPTIONS: --max-old-space-size=${API_MAX_OLD_SPACE_MB:-1024}
       # 内部 TLS。cert/key がある場合 HTTPS、無い場合 HTTP 後方互換。
       TLS_CERT: /certs/api.crt
       TLS_KEY: /certs/api.key
@@ -270,6 +400,11 @@ services:
       KEYCLOAK_ADMIN_REALM: ${KEYCLOAK_ADMIN_REALM:-genai-realm}
       KEYCLOAK_ADMIN_CLIENT_ID: ${KEYCLOAK_ADMIN_CLIENT_ID:-genai-ai-api-admin}
       KEYCLOAK_ADMIN_CLIENT_SECRET: ${KEYCLOAK_ADMIN_CLIENT_SECRET:-genai-admin-dev-secret-change-me}
+      # true のとき、メールでの利用者解決（チーム作成・メンバー追加）は Keycloak で emailVerified が
+      # true の利用者だけを採用する（"true" ちょうどのときだけ有効）。既定 false。
+      # **既存の利用者を確認済みにそろえてから** true にすること。先に true にすると、正しい利用者も
+      # 追加できなくなる。手順は docs/operations.md「メールの確認を必須にする」。
+      KEYCLOAK_ADMIN_REQUIRE_EMAIL_VERIFIED: ${KEYCLOAK_ADMIN_REQUIRE_EMAIL_VERIFIED:-false}
       # 添付ファイルは base64 で predict ボディに inline されるため Express body 上限を引き上げる
       # （既定 100kb では数百 KB の文書で 413）。**web は文書と画像を別枠で数える**ので、1 通に
       # 文書 5 件×4.5MB（base64 で約 30MB）と画像 3 件×2MB（約 8MB）を載せられ、合計は約 38MB。
@@ -357,6 +492,18 @@ services:
       # 既定サンプリング温度。空＝バックエンド既定（ollama OpenAI 互換は 1.0）。ダイアグラム生成等の
       # 構造化出力（mermaid）は高温だと書式が崩れやすく、0.2 程度に下げると遵守が安定する。0〜2 を採用。
       LLM_DEFAULT_TEMPERATURE: ${LLM_DEFAULT_TEMPERATURE:-}
+      # LLM の使用量の記録と cloud の予算上限（docs/env-reference.md §4）。対象は cloud の経路
+      # （openai / anthropic / gemini / bedrock）だけで、ollama・vllm は記録だけして止めない。
+      # - LLM_PRICING_JSON：cloud のモデルの価格表（JSON。100 万トークンあたりの米ドル）。価格表に無い
+      #   cloud のモデルは呼ばずに 503 で止める。空のままなら cloud のモデルはすべて止まる。
+      # - LLM_BUDGET_USD_DAILY / LLM_BUDGET_USD_MONTHLY：全利用者の合計の上限（米ドル・正の数）。空なら上限なし。
+      # - LLM_BUDGET_TZ：日と月の区切りの時間帯（IANA 名）。使用量の画面の日付もこれで切る。
+      #   未設定なら GENAI_TZ（既定 Asia/Tokyo）に従う。GENAI_TZ と別にしたいときだけ書く。
+      # 読めない値（JSON の誤り・負の数・知らない時間帯）は api が起動時に止まる。
+      LLM_PRICING_JSON: ${LLM_PRICING_JSON:-}
+      LLM_BUDGET_USD_DAILY: ${LLM_BUDGET_USD_DAILY:-}
+      LLM_BUDGET_USD_MONTHLY: ${LLM_BUDGET_USD_MONTHLY:-}
+      LLM_BUDGET_TZ: ${LLM_BUDGET_TZ:-${GENAI_TZ:-Asia/Tokyo}}
       # 判定（POST /api/judge）。1 トークン目の logprobs を読むため、OpenAI 互換ではなく
       # ollama の**ネイティブ** /api/chat を叩く（JUDGE_OLLAMA_URL は /v1 を付けない）。判定モデルは既定
       # チャットモデルと同一にして、OLLAMA_MAX_LOADED_MODELS=1 でのモデル入れ替え（ロード待ち・プロンプト
@@ -469,6 +616,15 @@ services:
       # ExApp apiKey 暗号鍵（任意・base64(32B) or hex(64)）。設定時は createExApp の setApiKey で AES-256-GCM 暗号化
       # （worker と同一値であること＝復号に必須）。未設定なら ex_app_api_keys に平文保存（localhost 単一運用の既定）。
       EXAPP_APIKEY_ENC_KEY: ${EXAPP_APIKEY_ENC_KEY:-}
+      # AI アプリ（ExApp）の宛先の設定。api も AI アプリの登録・更新・複製の時に宛先を検査するので、worker と
+      # 同じ値にする（片方だけに渡すと、登録で止まるか、登録できても呼び出しで止まる）。既定は安全側。
+      # - EXAPP_ALLOW_PRIVATE_ENDPOINTS / EXAPP_ENDPOINT_ALLOWLIST：localhost・プライベート・コンテナ名の宛先。
+      #   許可するには true ＋ allowlist（host または IPv4 CIDR、カンマ区切り）。
+      # - EXAPP_INVOKABLE_HOSTNAMES：公開の宛先（https に限る）として許すホスト名（JSON の配列）。
+      #   空なら公開の宛先はすべて拒否する。書式は docs/env-reference.md §10。
+      EXAPP_ALLOW_PRIVATE_ENDPOINTS: ${EXAPP_ALLOW_PRIVATE_ENDPOINTS:-false}
+      EXAPP_ENDPOINT_ALLOWLIST: ${EXAPP_ENDPOINT_ALLOWLIST:-}
+      EXAPP_INVOKABLE_HOSTNAMES: ${EXAPP_INVOKABLE_HOSTNAMES:-}
       # 画像生成（stable-diffusion.cpp server、ImageClient 実配線）。generateImage #14 が消費。
       # IMAGE_BACKEND 1 行で経路選択（現状は sdcpp のみ）。sdcpp は profile image（既定 up 外）＝api は sdcpp 不在
       # でも起動し、生成実行時にのみ接続する（未起動時は接続エラー）。depends_on は付けない（lazy・任意起動）。
@@ -525,7 +681,11 @@ services:
       - ./certs/api.key:/certs/api.key:ro
       # 法令 RAG プロンプト等の差し替え用 config（read-only・LAW_RAG_REPORT_PROMPT_FILE から参照）。
       - ./api-config:/config/law-rag:ro
+      # 時間帯のデータ（node の alpine のイメージに無い。tzdata-init が写す）。
+      - tzdata:/usr/share/zoneinfo:ro
     depends_on:
+      tzdata-init:
+        condition: service_completed_successfully
       # 業務 DB（Prisma）と Keycloak（requireAuth の JWKS 検証）に依存。
       postgres:
         condition: service_healthy
@@ -558,6 +718,8 @@ services:
   nginx:
     image: nginx:1.30.8-alpine3.24@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3
     environment:
+      # TZ（アクセスログの $time_iso8601 の時刻と時差もこれで出る）。
+      <<: *tz-env
       # 実行時モデルメニュー（on-premise 可変化）。api サービスと同一の .env 値を共有し、
       # entrypoint の envsubst で /config.js を生成＝web セレクタと api 許可リストの単一の真実。
       # 変更時は web 再 build 不要（.env 編集＋nginx 再起動でセレクタが切り替わる）。
@@ -575,6 +737,10 @@ services:
       # 変えたときは、ここも api と一緒に追従する（entrypoint が起動時に 1 度だけ展開するため、
       # 値を変えたら nginx の作り直しが必要＝reload では変わらない）。
       S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-https://localhost:8443}
+      # 8443 番（署名付き URL で SeaweedFS へ直接 PUT する経路）の本文の上限（バイト、10 進の整数）。
+      # 既定 134217728（128MiB）＝api が文字起こしの音声を読むときの上限と同じ値。理由は
+      # nginx/templates/s3-upload-limit.conf.template に書いてある。起動時に 1 度だけ展開する（reload では変わらない）。
+      S3_UPLOAD_MAX_BYTES: ${S3_UPLOAD_MAX_BYTES:-134217728}
     volumes:
       - ./nginx/conf.d:/etc/nginx/conf.d:ro
       - ./nginx/templates:/etc/nginx/genai-templates:ro
@@ -614,9 +780,21 @@ services:
         envsubst '$$S3_PUBLIC_ENDPOINT' \
           < /etc/nginx/genai-templates/csp.conf.template \
           > /var/lib/genai-nginx/csp.conf
+        # 8443 番の本文の上限。正の 10 進の整数（バイト）だけを受け付け、空・0・単位つき・数でない値は
+        # 既定へ落とす（0 は nginx では「上限なし」になるため、書き間違いで上限を外さない）。
+        case "$$S3_UPLOAD_MAX_BYTES" in
+          ''|0*|*[!0-9]*)
+            echo "S3_UPLOAD_MAX_BYTES='$$S3_UPLOAD_MAX_BYTES' is not a positive integer; using 134217728" >&2
+            S3_UPLOAD_MAX_BYTES=134217728 ;;
+        esac
+        export S3_UPLOAD_MAX_BYTES
+        envsubst '$$S3_UPLOAD_MAX_BYTES' \
+          < /etc/nginx/genai-templates/s3-upload-limit.conf.template \
+          > /var/lib/genai-nginx/s3-upload-limit.conf
         exec /docker-entrypoint.sh nginx -g 'daemon off;'
     ports:
       # 外部公開は nginx のみ。既定 localhost。LAN 公開は HTTP_BIND を 192.168.x.x に。
+      # HTTP_BIND が動かすのは nginx の 80/443/8443 だけ。管理系（Keycloak 直通・Mailpit・Dozzle）は MGMT_BIND。
       # ホスト ufw/iptables の補助制限は別途デプロイ手順書を参照。
       - '${HTTP_BIND:-127.0.0.1}:${HTTP_PORT:-80}:80'
       - '${HTTP_BIND:-127.0.0.1}:${HTTPS_PORT:-443}:443'
@@ -639,13 +817,21 @@ services:
 
   # 開発用 SMTP（SES 代替）。Keycloak からのメールを受信。本番は外部 SMTP へ切替。
   mailpit:
-    image: axllent/mailpit:v1.34.0@sha256:23a2ef85bc50853ab3093645d1d64679afd8887e89da5e48a88940c172591a4e
+    image: axllent/mailpit:v1.34.1@sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d
     environment:
+      <<: *tz-env
       MP_SMTP_AUTH_ACCEPT_ANY: '1'
       MP_SMTP_AUTH_ALLOW_INSECURE: '1'
+      # Web UI と REST API の Basic 認証（htpasswd 形式）。ユーザーは admin、パスワードは
+      # secrets/mailpit_ui_password。ファイルは scripts/gen-secrets.sh が生成する。無いと起動しない。
+      # ヘルスチェックの /livez は認証の対象外。
+      MP_UI_AUTH_FILE: /etc/mailpit/ui-auth
+    volumes:
+      - ./secrets/mailpit_ui_auth:/etc/mailpit/ui-auth:ro
     ports:
-      # Web UI は localhost のみ。SMTP(1025) は内部ネットワークのみ。
-      - '${HTTP_BIND:-127.0.0.1}:${MAILPIT_UI_PORT:-8025}:8025'
+      # Web UI は localhost のみ（MGMT_BIND）。パスワード再設定のメールを読めるため、認証があっても
+      # LAN に出さない。SMTP(1025) は内部ネットワークのみ。
+      - '${MGMT_BIND:-127.0.0.1}:${MAILPIT_UI_PORT:-8025}:8025'
     networks:
       - genai_internal
     healthcheck:
@@ -660,8 +846,10 @@ services:
   # ログ閲覧 UI（CloudWatch 代替）。
   # セキュリティ必須セット：localhost バインド + simple 認証 + docker.sock:ro + actions/shell 無効 + NO_ANALYTICS。
   dozzle:
-    image: amir20/dozzle:v11.4.3@sha256:244f218c876d6ed766277e71a537f34bfb2c01829e1927737e3673a8327deeb8
+    image: amir20/dozzle:v11.6.0@sha256:1c9b6b9f6b020482ad79059733b78105dd4e66e349fe451e00e140e20462fc8c
     environment:
+      # TZ（dozzle は時間帯のデータを内蔵するので、データのボリュームは要らない）。
+      <<: *tz-env
       DOZZLE_NO_ANALYTICS: 'true'
       DOZZLE_ENABLE_ACTIONS: 'false'
       DOZZLE_ENABLE_SHELL: 'false'
@@ -671,10 +859,11 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       # simple 認証ユーザー定義。実ファイルは dozzle/users.yml（手動生成・.gitignore）。
-      # 生成：docker run --rm amir20/dozzle:v11.4.3 generate <user> --password <pw> --name <name> > dozzle/users.yml
+      # 生成：docker run --rm amir20/dozzle:v11.6.0 generate <user> --password <pw> --name <name> > dozzle/users.yml
       - ./dozzle/users.yml:/data/users.yml:ro
     ports:
-      - '${HTTP_BIND:-127.0.0.1}:${DOZZLE_PORT:-9980}:8080'
+      # localhost のみ（MGMT_BIND）。HTTP_BIND を LAN IP にしても、ここは localhost に留まる。
+      - '${MGMT_BIND:-127.0.0.1}:${DOZZLE_PORT:-9980}:8080'
     networks:
       - genai_internal
     healthcheck:
@@ -694,9 +883,10 @@ services:
   # embedding では Gemma を除外（tei + ruri-v3、整合は README 参照）。
   # Apache-2.0 代替は Mistral 系等。Gemma 利用は Prohibited Use Policy 遵守が条件。
   ollama:
-    image: ollama/ollama:0.40.13@sha256:b2f0122c476bc9fe7ce679d8bb4bd555351e25e2554eefb156f61cb0a89cf429
+    image: ollama/ollama:0.40.21@sha256:8079c3b9ed3c128e1eb2f5f59157f5ad895b7050eb8a9fcd4c06f496b282c3fd
     profiles: ['llm']
     environment:
+      <<: *tz-env
       # 既定 context 長（トークン）。**既定 8192**（ollama 自身の既定は 4096）。理由は 2 つ：
       # ①ダイアグラム生成のプロンプト（〜7.3千トークン）が 4096 では切り詰められて図が出ない
       # （docs/operations.md の実機検証。CPU・11GB 級の箱でも 8192 で描画に成功している）。
@@ -714,6 +904,11 @@ services:
       OLLAMA_NO_CLOUD: ${OLLAMA_NO_CLOUD:-1}
     volumes:
       - ollama_models:/root/.ollama
+      # 時間帯のデータ（イメージに無い。tzdata-init が写す）。
+      - tzdata:/usr/share/zoneinfo:ro
+    depends_on:
+      tzdata-init:
+        condition: service_completed_successfully
     networks:
       - genai_internal
     restart: unless-stopped
@@ -741,12 +936,14 @@ services:
   #      EMBEDDING_MODEL_PATH=/models/ruri-v3-310m-onnx docker compose --profile embedding up -d --force-recreate tei
   #    なお retrieve レイテンシは embedding でなく pg_bigm 全文検索が律速＝量子化効果は ingest 側に出る（実測）。
   tei:
-    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.10.0@sha256:f0a4bb206b9d4877746b5b9f638e138fe683eeb9787c14d541a12c993b562d86
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.10.1@sha256:65757d88b73e0a897d63716e4069116e90789b3dd7524dab420133f175e3718f
     # 機能 ON/OFF（profile 連動）：RAG を独立トグルにするため embedding 専用 profile。
     # 以前は ['llm','embedding']（chat 起動で常駐）だったが、tei＋LLM の同時常駐は低メモリ機で OOM
     # （README システム要件）。chat は ollama のみで軽量化し、
     # RAG は embedding profile で明示 opt-in（実用時は `--profile llm,embedding`）。
     profiles: ['embedding']
+    # TZ は渡すが、TEI のログの時刻は UTC のまま出る見込み（ログの部品が既定で UTC を使うため）。
+    environment: *tz-env
     command:
       - '--model-id'
       - '${EMBEDDING_MODEL_PATH:-/models/ruri-v3-310m-onnx-int8}'
@@ -760,6 +957,11 @@ services:
       - tei_data:/data
       # 自前エクスポートした ONNX 入りモデル（読み取り専用）。scripts/export-ruri-onnx.sh が生成。
       - ./tei/models:/models:ro
+      # 時間帯のデータ（イメージが tzdata を入れていないため。tzdata-init が写す）。
+      - tzdata:/usr/share/zoneinfo:ro
+    depends_on:
+      tzdata-init:
+        condition: service_completed_successfully
     networks:
       - genai_internal
     restart: unless-stopped
@@ -776,8 +978,10 @@ services:
   # **既定 model-id は int8**。fp32 へ切戻したい場合のみ env で上書き：
   #   RERANKER_MODEL_PATH=/models/ruri-v3-reranker-310m-onnx docker compose --profile rerank up -d --force-recreate tei-reranker
   tei-reranker:
-    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.10.0@sha256:f0a4bb206b9d4877746b5b9f638e138fe683eeb9787c14d541a12c993b562d86
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.10.1@sha256:65757d88b73e0a897d63716e4069116e90789b3dd7524dab420133f175e3718f
     profiles: ['rerank']
+    # TZ は渡すが、ログの時刻は UTC のまま出る見込み（tei と同じ）。
+    environment: *tz-env
     command:
       - '--model-id'
       - '${RERANKER_MODEL_PATH:-/models/ruri-v3-reranker-310m-onnx-int8}'
@@ -790,6 +994,10 @@ services:
     volumes:
       - tei_reranker_data:/data
       - ./tei/models:/models:ro
+      - tzdata:/usr/share/zoneinfo:ro
+    depends_on:
+      tzdata-init:
+        condition: service_completed_successfully
     networks:
       - genai_internal
     restart: unless-stopped
@@ -825,9 +1033,22 @@ services:
       - '0.0.0.0'
       - '--listen-port'
       - '8080'
+    # メモリの上限（多層防御）。このイメージは CPU 専用のビルドで、上の引数には重みや VAE を GPU へ
+    # 置く・型を変える・VAE をタイルで分けるといった指定が無い。したがって重みと計算用の領域はすべて
+    # ホストのメモリに載り、必要な量は「モデルファイルの大きさ＋生成する画像の大きさに応じた計算用の領域」
+    # で決まる。既定 8g は既定モデル（SD1.5）の 512×512 が収まる値（実測 4628MiB）。1024×1024 は
+    # 実測 11334MiB で収まらないので、大きい画像や大きいモデル（SDXL など）を使うときは SDCPP_MEM_LIMIT を
+    # 上げる（docs/env-reference.md §13）。
+    mem_limit: ${SDCPP_MEM_LIMIT:-8g}
+    environment: *tz-env
     volumes:
       # モデル配置先（bind mount＝運用者がファイルを置きやすい。実モデルは .gitignore で非追跡）。
       - ./sdcpp/models:/models
+      # 時間帯のデータ（ubuntu の土台に tzdata を入れていない。tzdata-init が写す）。
+      - tzdata:/usr/share/zoneinfo:ro
+    depends_on:
+      tzdata-init:
+        condition: service_completed_successfully
     networks:
       - genai_internal
     restart: unless-stopped
@@ -873,6 +1094,8 @@ services:
     pids_limit: 256
     cpus: '2.0'
     environment:
+      # TZ はこのコンテナ（server.py）だけに効く。NsJail の中の実行には渡さない（nsjail.cfg が渡す変数を名指しする）。
+      <<: *tz-env
       # 任意コード実行のリスク ack（entrypoint.sh のゲート）。未設定なら sandbox は警告バナーを出して
       # 起動を中止する＝profile sandbox を立てる開発者への二段確認（docs/sandbox-acceptance-decision.md §7）。
       SANDBOX_ACCEPT_RISK: ${SANDBOX_ACCEPT_RISK:-}
@@ -909,9 +1132,15 @@ services:
   whisper:
     image: ghcr.io/speaches-ai/speaches:0.8.3-cpu@sha256:21e3df06d842fb7802ab470dd77c25f0e8c0d22950e8d8c6ae886e851af53ef8
     profiles: ['transcribe']
+    environment: *tz-env
     volumes:
       # HuggingFace モデルキャッシュ（再 DL 可・再起動で消えても良い設計）。speaches の既定キャッシュ先。
       - whisper_hf_cache:/home/ubuntu/.cache/huggingface/hub
+      # 時間帯のデータ（ubuntu の土台に tzdata を入れていない。tzdata-init が写す）。
+      - tzdata:/usr/share/zoneinfo:ro
+    depends_on:
+      tzdata-init:
+        condition: service_completed_successfully
     networks:
       - genai_internal
     restart: unless-stopped
@@ -928,12 +1157,18 @@ services:
     command: ['node', '/app/server.mjs']
     working_dir: /app
     environment:
+      <<: *tz-env
       PORT: '3000'
       # 検証で apiKey 突合する場合に設定（登録時の apiKey と一致させる）。空なら検証しない。
       EXAPP_EXPECTED_API_KEY: ${ECHO_EXAPP_API_KEY:-}
       ASYNC_COMPLETE_AFTER: ${ECHO_ASYNC_COMPLETE_AFTER:-2}
     volumes:
       - ./examples/echo-exapp/server.mjs:/app/server.mjs:ro
+      # 時間帯のデータ（node の alpine のイメージに無い。tzdata-init が写す）。
+      - tzdata:/usr/share/zoneinfo:ro
+    depends_on:
+      tzdata-init:
+        condition: service_completed_successfully
     networks:
       - genai_internal
     restart: unless-stopped
@@ -948,6 +1183,7 @@ services:
     image: nginx:1.30.8-alpine3.24@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3
     profiles: ['queue']
     user: "0:0"
+    environment: *tz-env
     entrypoint: ['/bin/sh', '-c']
     command: ['chown -R 999:999 /data']
     volumes:
@@ -961,6 +1197,8 @@ services:
   elasticmq:
     image: softwaremill/elasticmq:1.7.1@sha256:f1de391a9b8c18fd3f2ce37b4f7d1b8989857e8a8e18bb01284fff899e69da82
     profiles: ['queue']
+    # TZ（Java の既定の時間帯）。
+    environment: *tz-env
     depends_on:
       elasticmq-init:
         condition: service_completed_successfully
@@ -990,9 +1228,17 @@ services:
     image: genai-ai-api-onpre:m1-4
     profiles: ['queue']
     command: ['node', 'dist/workers/main.js']
+    # メモリの上限（多層防御）。既定 1536m の内訳（決め方は docs/env-reference.md §13）：
+    #   ヒープ WORKER_MAX_OLD_SPACE_MB 512 ＋ ヒープの外 1024。ヒープの外は、文字起こしの音声
+    #   （api のコードの既定の上限 128MiB）を読み込んで whisper へ送るまでの複製と、
+    #   ExApp の応答（EXAPP_MAX_RESPONSE_BYTES 既定 32MiB）の分。ジョブは 2 つのキューで 1 件ずつ。
+    mem_limit: ${WORKER_MEM_LIMIT:-1536m}
     environment:
+      <<: *tz-env
       NODE_ENV: production
       LOG_LEVEL: ${LOG_LEVEL:-info}
+      # V8 ヒープの上限（MiB）。mem_limit より小さくし、ヒープの外の分を残す。
+      NODE_OPTIONS: --max-old-space-size=${WORKER_MAX_OLD_SPACE_MB:-512}
       # キュー（api と同一の .env 経路）。
       SQS_ENDPOINT: ${SQS_ENDPOINT}
       AWS_REGION: ${AWS_REGION}
@@ -1020,11 +1266,21 @@ services:
       ARTIFACTS_BUCKET_NAME: ${ARTIFACTS_BUCKET_NAME:-genai-artifacts}
       EXAPP_APIKEY_ENC_KEY: ${EXAPP_APIKEY_ENC_KEY:-}
       # SSRF ガード：既定は private/localhost 拒否（安全側）。ローカル ExApp を叩くには allow=true ＋ allowlist。
+      # 公開の宛先は EXAPP_INVOKABLE_HOSTNAMES（空なら拒否）。3 つとも api と同じ値にする。
       EXAPP_ALLOW_PRIVATE_ENDPOINTS: ${EXAPP_ALLOW_PRIVATE_ENDPOINTS:-false}
       EXAPP_ENDPOINT_ALLOWLIST: ${EXAPP_ENDPOINT_ALLOWLIST:-}
+      EXAPP_INVOKABLE_HOSTNAMES: ${EXAPP_INVOKABLE_HOSTNAMES:-}
+      # 外部呼び出し 1 回の期限（ヘッダーの受信から本文を読み終えるまでの全体）と、応答本文の上限（既定 32MiB）。
+      # 本文の上限を超えた応答は読み込みを中断し、そのジョブを error で終える。
       EXAPP_HTTP_TIMEOUT_MS: ${EXAPP_HTTP_TIMEOUT_MS:-30000}
+      EXAPP_MAX_RESPONSE_BYTES: ${EXAPP_MAX_RESPONSE_BYTES:-33554432}
       EXAPP_ARTIFACT_THRESHOLD_BYTES: ${EXAPP_ARTIFACT_THRESHOLD_BYTES:-10240}
+    volumes:
+      # 時間帯のデータ（node の alpine のイメージに無い。tzdata-init が写す）。
+      - tzdata:/usr/share/zoneinfo:ro
     depends_on:
+      tzdata-init:
+        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       # スキーマ適用完了後に起動（migrate init サービス、運用ハードニング）。
@@ -1059,6 +1315,7 @@ volumes:
   tei_reranker_data:  # reranker モデルキャッシュ（再 DL 可・profile rerank）
   whisper_hf_cache:   # 文字起こしモデル（HF キャッシュ・再 DL 可）
   elasticmq_data:     # キュー（再起動で失っても良い設計）
+  tzdata:             # 時間帯のデータ（tzdata-init が写す・消しても次の up で戻る）
 
 # ============================================================================
 # docker secrets 参照雛形（秘密値は docker secrets）

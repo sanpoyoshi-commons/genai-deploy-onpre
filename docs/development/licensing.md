@@ -17,7 +17,7 @@
 
 | OSS | 用途 | ライセンス |
 |---|---|---|
-| PostgreSQL（+ pgvector / pg_bigm） | 業務 DB・ベクトル検索 | PostgreSQL License |
+| PostgreSQL（+ pgvector / pg_bigm / pg_cron） | 業務 DB・ベクトル検索・期限を過ぎた行の削除 | PostgreSQL License |
 | Ollama | ローカル LLM 推論 | MIT |
 | vLLM | GPU LLM 推論（任意） | Apache-2.0 |
 | Keycloak | 認証・IdP | Apache-2.0 |
