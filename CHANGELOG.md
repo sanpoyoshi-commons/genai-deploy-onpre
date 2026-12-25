@@ -4,6 +4,20 @@
 （同梱 OSS イメージの実バージョンは `docker-compose.yml` が単一の真実）。
 既存環境への反映手順は [docs/operations.md「更新（最新コードに追従する）」](docs/operations.md#更新最新コードに追従する) を参照してください。
 
+## 2026-12-25
+
+### Security
+
+以下は `genai-ai-api-onpre`・`genai-web-onpre` の変更を含みます。本リポジトリとあわせて更新してください。
+
+- **Keycloak を 26.8.3-0 に上げました** — 認証前の大きな要求でメモリが尽きる問題（CVE-2026-112206）などの修正を含みます。早めの更新をお勧めします。**初回の起動で認証 DB（`keycloak-db`）の移行が走るため、更新の前に `./scripts/backup.sh full` で控えを取ってください**（数分止まります）。移行した DB に古い版の Keycloak をつなぐ使い方はサポートされません。前の版へ戻す手順は [docs/backup-restore.md](docs/backup-restore.md) の「切戻し手順」にあります。ボリュームを消して控えから戻す手順なので、添付ファイルも含む `full` の控えが要ります
+- **nginx を 1.30.9 に上げました** — TLS 1.3 の keepalive 接続で落ちる問題（CVE-2026-141128）などの修正を含みます
+- **Mailpit を v1.35.1、Dozzle を v11.6.3 に上げました** — それぞれ [GHSA-9m8h-fcwh-x67p](https://github.com/axllent/mailpit/security/advisories/GHSA-9m8h-fcwh-x67p)、[GHSA-5mcx-3wrg-pvwj](https://github.com/amir20/dozzle/security/advisories/GHSA-5mcx-3wrg-pvwj) の修正を含みます
+- **Node.js を 24.24.0 に上げました** — api と worker のイメージ、AI アプリの見本（`echo-exapp`）の土台です。2026-12-09 公開のセキュリティ修正を含みます
+- **sandbox の pillow の CVE-2026-137940 を、期限つきで検査の除外に登録しました** — 修正版がまだ無いためです（`sandbox/osv-scanner.toml`・期限 2027-01-07）。影響は、コードを実行した利用者自身のプロセスが落ちることに限られます
+- **api（`genai-ai-api-onpre`）** — node-html-parser を 9.0.22（css-what・domutils の修正を含む）、qs を 6.16.2、mysql2 を 3.26.2、bowser を 2.15.1 に上げました。HTML の添付とナレッジの文書では、閉じていないコメント（`<!--`）より後の文字が本文に入らなくなりました
+- **web（`genai-web-onpre`）** — es-toolkit を 1.54.0、parse5 を 8.1.1、bowser を 2.15.1 に上げました
+
 ## 2026-12-12
 
 ### Security

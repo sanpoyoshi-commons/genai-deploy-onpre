@@ -65,13 +65,13 @@ fetch_first "pg_cron_PostgreSQL-License.txt" \
   "https://raw.githubusercontent.com/citusdata/pg_cron/v1.6.8/LICENSE" \
   "https://raw.githubusercontent.com/citusdata/pg_cron/main/LICENSE"
 
-# --- Keycloak 26.8.2 (Apache-2.0) ---
+# --- Keycloak 26.8.3 (Apache-2.0) ---
 fetch_first "Keycloak_Apache-2.0.txt" \
-  "https://raw.githubusercontent.com/keycloak/keycloak/26.8.2/LICENSE.txt" \
+  "https://raw.githubusercontent.com/keycloak/keycloak/26.8.3/LICENSE.txt" \
   "https://raw.githubusercontent.com/keycloak/keycloak/main/LICENSE.txt"
 fetch_first "Keycloak-NOTICE.txt" \
-  "https://raw.githubusercontent.com/keycloak/keycloak/26.8.2/NOTICE" \
-  "https://raw.githubusercontent.com/keycloak/keycloak/26.8.2/NOTICE.txt"
+  "https://raw.githubusercontent.com/keycloak/keycloak/26.8.3/NOTICE" \
+  "https://raw.githubusercontent.com/keycloak/keycloak/26.8.3/NOTICE.txt"
 
 # --- SeaweedFS 4.56 (Apache-2.0) ---
 # 4.39 → 4.56 で LICENSE はバイト単位で同一（sha256 d789d433…ef613・2026-12-11 に上流のタグで確認）。
@@ -106,19 +106,19 @@ fetch_first "TEI-NOTICE.txt" \
   "https://raw.githubusercontent.com/huggingface/text-embeddings-inference/v1.10.1/NOTICE" \
   "https://raw.githubusercontent.com/huggingface/text-embeddings-inference/v1.10.1/NOTICE.txt"
 
-# --- nginx 1.30.8 (BSD-2-Clause) ---
+# --- nginx 1.30.9 (BSD-2-Clause) ---
 fetch_first "nginx_BSD-2-Clause.txt" \
-  "https://raw.githubusercontent.com/nginx/nginx/release-1.30.8/LICENSE" \
+  "https://raw.githubusercontent.com/nginx/nginx/release-1.30.9/LICENSE" \
   "https://nginx.org/LICENSE"
 
-# --- Mailpit v1.34.1 (MIT) ---
+# --- Mailpit v1.35.1 (MIT) ---
 fetch_first "Mailpit_MIT.txt" \
-  "https://raw.githubusercontent.com/axllent/mailpit/v1.34.1/LICENSE" \
+  "https://raw.githubusercontent.com/axllent/mailpit/v1.35.1/LICENSE" \
   "https://raw.githubusercontent.com/axllent/mailpit/develop/LICENSE"
 
-# --- Dozzle v11.6.0 (MIT) ---
+# --- Dozzle v11.6.3 (MIT) ---
 fetch_first "Dozzle_MIT.txt" \
-  "https://raw.githubusercontent.com/amir20/dozzle/v11.6.0/LICENSE" \
+  "https://raw.githubusercontent.com/amir20/dozzle/v11.6.3/LICENSE" \
   "https://raw.githubusercontent.com/amir20/dozzle/master/LICENSE"
 
 # --- speaches 0.8.3 (MIT; profile transcribe の STT serving・faster-whisper 同梱) ---
@@ -127,9 +127,9 @@ fetch_first "speaches_MIT.txt" \
   "https://raw.githubusercontent.com/speaches-ai/speaches/v0.8.3/LICENSE" \
   "https://raw.githubusercontent.com/speaches-ai/speaches/master/LICENSE"
 
-# --- Node.js v24.22.3 (MIT 系; api ベースイメージ) ---
+# --- Node.js v24.24.0 (MIT 系; api ベースイメージ) ---
 fetch_first "Node.js_MIT.txt" \
-  "https://raw.githubusercontent.com/nodejs/node/v24.22.3/LICENSE" \
+  "https://raw.githubusercontent.com/nodejs/node/v24.24.0/LICENSE" \
   "https://raw.githubusercontent.com/nodejs/node/main/LICENSE"
 
 # --- vLLM v0.21.0 (Apache-2.0; 既定構成外・任意) ---

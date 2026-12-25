@@ -18,7 +18,7 @@
 - `<OSS>_<SPDX>.txt` — 上流の LICENSE 本文（逐語）
 - `<OSS>-NOTICE.txt` — 上流の NOTICE 本文（逐語、配布している OSS のみ）
 
-## 同梱 OSS 一覧（digest は 2026-05-25 一次取得。以後の再 pin を反映済みで、最新は 2026-12-11 の Dozzle v11.6.0・Mailpit v1.34.1・SeaweedFS 4.56・TEI 1.10.1・Ollama v0.40.21）
+## 同梱 OSS 一覧（digest は 2026-05-25 一次取得。以後の再 pin を反映済みで、最新は 2026-12-24 の Keycloak 26.8.3-0・nginx 1.30.9・Mailpit v1.35.1・Dozzle v11.6.3・Node.js v24.24.0、2026-12-11 の SeaweedFS 4.56・TEI 1.10.1・Ollama v0.40.21）
 
 | OSS | バージョン | イメージ@digest | SPDX | 保全ファイル | 回収元タグ |
 |---|---|---|---|---|---|
@@ -26,16 +26,16 @@
 | pgvector | 0.8.7 | `pgvector/pgvector:0.8.7-pg16@sha256:484e8380…2e579f` | PostgreSQL | [`pgvector_PostgreSQL-License.txt`](./pgvector_PostgreSQL-License.txt) | `v0.8.7` |
 | pg_bigm | v1.2-20250903 | postgres カスタムビルドで導入（`postgres/Dockerfile` でソースビルド） | PostgreSQL | [`pg_bigm_PostgreSQL-License.txt`](./pg_bigm_PostgreSQL-License.txt) | `v1.2-20250903` |
 | pg_cron | v1.6.8 | postgres カスタムビルドで導入（`postgres/Dockerfile` でソースビルド） | PostgreSQL | [`pg_cron_PostgreSQL-License.txt`](./pg_cron_PostgreSQL-License.txt) | `v1.6.8`（2026-12-11 回収） |
-| Keycloak | 26.8.2-3 | `quay.io/keycloak/keycloak:26.8.2-3@sha256:7e66a96e…ba38b3` | Apache-2.0 | [`Keycloak_Apache-2.0.txt`](./Keycloak_Apache-2.0.txt) | `26.8.2` |
+| Keycloak | 26.8.3-0 | `quay.io/keycloak/keycloak:26.8.3-0@sha256:d4b6ba7b…1bc222` | Apache-2.0 | [`Keycloak_Apache-2.0.txt`](./Keycloak_Apache-2.0.txt) | `26.8.3` |
 | SeaweedFS | 4.56 | `chrislusf/seaweedfs:4.56@sha256:01e431db…f8466d` | Apache-2.0 | [`SeaweedFS_Apache-2.0.txt`](./SeaweedFS_Apache-2.0.txt) | `4.56` |
 | ElasticMQ | v1.7.1 | `softwaremill/elasticmq:1.7.1@sha256:f1de391a…69da82` | Apache-2.0 | [`ElasticMQ_Apache-2.0.txt`](./ElasticMQ_Apache-2.0.txt) / [`ElasticMQ-NOTICE.txt`](./ElasticMQ-NOTICE.txt) | `v1.7.1`（`LICENSE.txt`＋NOTICE） |
 | Ollama | v0.40.21 | `ollama/ollama:0.40.21@sha256:8079c3b9…82c3fd` | MIT | [`Ollama_MIT.txt`](./Ollama_MIT.txt) | `v0.40.21` |
 | Text Embeddings Inference (TEI) | v1.10.1 (cpu) | `ghcr.io/huggingface/text-embeddings-inference:cpu-1.10.1@sha256:65757d88…e3718f` | Apache-2.0 | [`TEI_Apache-2.0.txt`](./TEI_Apache-2.0.txt) | `v1.10.1` |
-| nginx | 1.30.8 stable | `nginx:1.30.8-alpine3.24@sha256:8eb04fe3…22c0d3` | BSD-2-Clause | [`nginx_BSD-2-Clause.txt`](./nginx_BSD-2-Clause.txt) | `release-1.30.8` |
-| Mailpit | v1.34.1 | `axllent/mailpit:v1.34.1@sha256:1c0beb8d…fbfb3d` | MIT | [`Mailpit_MIT.txt`](./Mailpit_MIT.txt) | `v1.34.1` |
-| Dozzle | v11.6.0 | `amir20/dozzle:v11.6.0@sha256:1c9b6b9f…62fc8c` | MIT | [`Dozzle_MIT.txt`](./Dozzle_MIT.txt) | `v11.6.0` |
+| nginx | 1.30.9 stable | `nginx:1.30.9-alpine3.24@sha256:83cc137b…68bdce` | BSD-2-Clause | [`nginx_BSD-2-Clause.txt`](./nginx_BSD-2-Clause.txt) | `release-1.30.9` |
+| Mailpit | v1.35.1 | `axllent/mailpit:v1.35.1@sha256:1f1a1099…960721` | MIT | [`Mailpit_MIT.txt`](./Mailpit_MIT.txt) | `v1.35.1` |
+| Dozzle | v11.6.3 | `amir20/dozzle:v11.6.3@sha256:c72706ef…32a712` | MIT | [`Dozzle_MIT.txt`](./Dozzle_MIT.txt) | `v11.6.3` |
 | speaches | 0.8.3 (cpu) | `ghcr.io/speaches-ai/speaches:0.8.3-cpu@sha256:21e3df06…f53ef8` | MIT | [`speaches_MIT.txt`](./speaches_MIT.txt) | `v0.8.3` |
-| Node.js | v24.22.3 LTS | （api リポ自前ビルドのベースイメージ `node:24.22.3-alpine`） | Node.js（MIT 系） | [`Node.js_MIT.txt`](./Node.js_MIT.txt) | `v24.22.3` |
+| Node.js | v24.24.0 LTS | （api リポ自前ビルドのベースイメージ `node:24.24.0-alpine`） | Node.js（MIT 系） | [`Node.js_MIT.txt`](./Node.js_MIT.txt) | `v24.24.0` |
 
 > **注（2026-07-06）**：2026-06-20 の CVE 対応でイメージタグ・digest を再 pin し（上表の
 > バージョン・digest 列に反映済み）、`scripts/fetch-third-party-licenses.sh` を新タグへ更新して
@@ -95,7 +95,7 @@ Apache-2.0 §4(d) の NOTICE 同梱義務は、本来「Work または Derivativ
 | OSS | NOTICE | 結果 |
 |---|---|---|
 | ElasticMQ | あり | [`ElasticMQ-NOTICE.txt`](./ElasticMQ-NOTICE.txt) 逐語保全 |
-| Keycloak | なし | 上流タグ `26.8.2` に NOTICE ファイル無し（2026-11-14 に上流のタグで再確認。LICENSE.txt は 26.6.4 とバイト単位で同一） |
+| Keycloak | なし | 上流タグ `26.8.3` に NOTICE ファイル無し（2026-12-24 に上流のタグで再確認。LICENSE.txt は 26.8.2 とバイト単位で同一） |
 | SeaweedFS | なし | 上流タグ `4.56` に NOTICE ファイル無し（2026-12-11 に上流のタグで再確認。LICENSE は 4.39 とバイト単位で同一） |
 | TEI | なし | 上流タグ `v1.10.1` に NOTICE ファイル無し（2026-12-11 に上流のタグで再確認。LICENSE は v1.9.3 とバイト単位で同一） |
 | vLLM | なし | 上流タグ `v0.21.0` に NOTICE ファイル無し（2026-12-05 に上流のタグで再確認） |

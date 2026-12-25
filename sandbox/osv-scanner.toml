@@ -1,0 +1,8 @@
+# osv-scanner の除外の登録（sandbox/requirements.txt 向け）。
+# osv-scanner は走査するファイルと同じディレクトリの設定だけを読むので、リポの直下ではなくここに置く。
+# 載せるのは「現時点で直せない」ものだけにし、理由と期限（ignoreUntil）を必ず書く。直ったら登録ごと消す。
+
+[[IgnoredVulns]]
+id = "GHSA-rr9w-vmjp-9cg9"
+ignoreUntil = 2027-01-07
+reason = "pillow 13.0.0, CVE-2026-137940, MEDIUM 5.7 (CVSS v4.0, AV:L/AC:H). No fixed version (affected <= 13.0.0). ImageMath division or modulo by -1 on a mode I image crashes the process; availability only. Pillow is used only in the sandbox, which already runs arbitrary user code in an isolated NsJail child process, so a user can crash their own process anyway. Triaged as monitor-only on 2026-12-24. Remove this entry once pillow is upgraded to a fixed version."

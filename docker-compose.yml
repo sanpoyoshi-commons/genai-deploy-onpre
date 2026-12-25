@@ -142,7 +142,7 @@ services:
   # 認証・IdP（Cognito 代替）。
   # nginx 前段 + 内部 HTTP の公式サポート構成。
   keycloak:
-    image: quay.io/keycloak/keycloak:26.8.2-3@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3
+    image: quay.io/keycloak/keycloak:26.8.3-0@sha256:d4b6ba7b426d96b94d4b47d631d6eaa435c86a4857785491522aec92c51bc222
     command: ['start', '--optimized=false', '--http-enabled=true', '--hostname-strict=false', '--proxy-headers=xforwarded', '--health-enabled=true', '--import-realm']
     environment:
       # TZ（Java の既定の時間帯。ログの時刻もこれで出る）。
@@ -191,7 +191,7 @@ services:
   # 既存スタックの nginx alpine（tzdata 入り・digest 固定）を流用する（新規のイメージを増やさない）。
   # `docker compose up -d` のたびに上書きで写し直す（nginx のイメージを上げると、データもその版になる）。
   tzdata-init:
-    image: nginx:1.30.8-alpine3.24@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3
+    image: nginx:1.30.9-alpine3.24@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
     entrypoint: ['/bin/sh', '-c']
     command: ['cp -a /usr/share/zoneinfo/. /tzdata/']
     environment: *tz-env
@@ -716,7 +716,7 @@ services:
 
   # リバースプロキシ + TLS termination + 静的配信。唯一の外部公開層。
   nginx:
-    image: nginx:1.30.8-alpine3.24@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3
+    image: nginx:1.30.9-alpine3.24@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
     environment:
       # TZ（アクセスログの $time_iso8601 の時刻と時差もこれで出る）。
       <<: *tz-env
@@ -817,7 +817,7 @@ services:
 
   # 開発用 SMTP（SES 代替）。Keycloak からのメールを受信。本番は外部 SMTP へ切替。
   mailpit:
-    image: axllent/mailpit:v1.34.1@sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d
+    image: axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
     environment:
       <<: *tz-env
       MP_SMTP_AUTH_ACCEPT_ANY: '1'
@@ -846,7 +846,7 @@ services:
   # ログ閲覧 UI（CloudWatch 代替）。
   # セキュリティ必須セット：localhost バインド + simple 認証 + docker.sock:ro + actions/shell 無効 + NO_ANALYTICS。
   dozzle:
-    image: amir20/dozzle:v11.6.0@sha256:1c9b6b9f6b020482ad79059733b78105dd4e66e349fe451e00e140e20462fc8c
+    image: amir20/dozzle:v11.6.3@sha256:c72706ef053551396484a067536a9784a1815e80f061c7e57aecdb366932a712
     environment:
       # TZ（dozzle は時間帯のデータを内蔵するので、データのボリュームは要らない）。
       <<: *tz-env
@@ -859,7 +859,7 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       # simple 認証ユーザー定義。実ファイルは dozzle/users.yml（手動生成・.gitignore）。
-      # 生成：docker run --rm amir20/dozzle:v11.6.0 generate <user> --password <pw> --name <name> > dozzle/users.yml
+      # 生成：docker run --rm amir20/dozzle:v11.6.3 generate <user> --password <pw> --name <name> > dozzle/users.yml
       - ./dozzle/users.yml:/data/users.yml:ro
     ports:
       # localhost のみ（MGMT_BIND）。HTTP_BIND を LAN IP にしても、ここは localhost に留まる。
@@ -1152,7 +1152,7 @@ services:
   #   EXAPP_ALLOW_PRIVATE_ENDPOINTS=true / EXAPP_ENDPOINT_ALLOWLIST=echo-exapp
   # 起動：docker compose --profile queue --profile example up -d
   echo-exapp:
-    image: node:24.22.3-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5
+    image: node:24.24.0-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f
     profiles: ['example']
     command: ['node', '/app/server.mjs']
     working_dir: /app
@@ -1180,7 +1180,7 @@ services:
   # named volume /data は root 所有を継承するため、起動前に 999 へ chown する。
   # 既存スタックの nginx alpine を流用（新規 OSS を増やさない。BSD-2-Clause、LICENSES 計上済）。
   elasticmq-init:
-    image: nginx:1.30.8-alpine3.24@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3
+    image: nginx:1.30.9-alpine3.24@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
     profiles: ['queue']
     user: "0:0"
     environment: *tz-env

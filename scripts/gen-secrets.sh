@@ -225,7 +225,7 @@ align_env_with_secrets() {
 # Docker がマウント先を空ディレクトリとして自動生成し、Dozzle が "users.yml: is a directory" で
 # crash-loop する。これを防ぐため先に実体ファイルを作る。bcrypt 化は dozzle イメージの generate に委譲。
 # イメージは docker-compose.yml の dozzle と同一 digest に固定する。
-DOZZLE_IMAGE="amir20/dozzle:v11.6.0@sha256:1c9b6b9f6b020482ad79059733b78105dd4e66e349fe451e00e140e20462fc8c"
+DOZZLE_IMAGE="amir20/dozzle:v11.6.3@sha256:c72706ef053551396484a067536a9784a1815e80f061c7e57aecdb366932a712"
 render_dozzle_users() {
   local out="$REPO_ROOT/dozzle/users.yml"
   local user="admin"
